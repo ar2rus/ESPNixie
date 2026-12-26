@@ -18,6 +18,29 @@ const assert = require('node:assert/strict');
       });
       await page.goto(pathToFileURL(path.resolve('build/ESPNixie-demo.html')).href);
       await page.waitForSelector('#light', { timeout: 5000 });
+      const attempts = await page.evaluate(async () => {
+        const real = window.fetch;
+        let reads = 0,
+          writes = 0;
+        window.fetch = async (url, options) => {
+          if (options?.method === 'POST') {
+            writes++;
+            throw new TypeError('lost reply');
+          }
+          if (url === '/api/settings' && ++reads === 1) return new Response('{"ssid":');
+          return real(url, options);
+        };
+        try {
+          const restored = await api('settings');
+          try {
+            await api('control', { cmd: 'light', value: 'toggle' });
+          } catch {}
+          return [reads, writes, restored.zone];
+        } finally {
+          window.fetch = real;
+        }
+      });
+      assert.deepEqual(attempts, [2, 1, 4]);
       for (const i of [0, 1, 2, 3, 4, 5]) {
         await page.locator('[data-tab="' + i + '"]').click();
         if (i === 2) {
@@ -67,6 +90,16 @@ const assert = require('node:assert/strict');
       assert.equal(await page.evaluate(() => demo.settings.active), 1);
       await page.locator('[data-tab="2"]').click();
       assert.equal(maps, 0);
+      await page.waitForSelector('#markers button');
+      await page.evaluate(async () => {
+        demo.status.weatherAt = 42;
+        demo.stations[1].name = 'Updated station';
+        await refresh();
+      });
+      await page.waitForFunction(() =>
+        document.querySelector('#places').textContent.includes('Updated station'),
+      );
+      assert((await page.locator('#stationSummary').innerText()).includes('10 км'));
       const popup = page.waitForEvent('popup');
       await page.locator('#raw').click();
       const raw = await popup;

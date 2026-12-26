@@ -10,7 +10,8 @@ extern uint32_t lastPoll, pollDuration, pollGap, pollLate, lastGood, pollBytes, 
 extern int httpCode, apiCode, brokerCode;
 extern bool polled, brokerConnected, gotWeather;
 void sourcesBegin();
-void sourcesTick(bool online);
+uint32_t pollWaitMs(uint32_t now);
+void sourcesTick(bool online, bool allowPoll);
 void selectWeather(uint32_t now);
 
 void publishChanges();

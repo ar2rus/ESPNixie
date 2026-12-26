@@ -905,7 +905,26 @@
         $('msg').textContent = s;
         timer = setTimeout(() => ($('msg').textContent = ''), 4200);
       }
+      // Retry only idempotent reads, including truncated JSON. A failed
+      // response to a POST does not tell us whether the change took effect.
       async function api(url, data) {
+        const retry = !data && (url === 'settings' || url === 'stations' || (url === 'status' && !state));
+        for (let attempt = 0; ; attempt++) {
+          try {
+            return await requestApi(url, data);
+          } catch (e) {
+            if (
+              !retry ||
+              attempt === 2 ||
+              !(e instanceof TypeError || e instanceof SyntaxError || e.status === 503)
+            )
+              throw e;
+            if (!state) $('view').textContent = 'Связь прервалась. Повторяю загрузку…';
+            await new Promise((resolve) => setTimeout(resolve, 450 * (attempt + 1)));
+          }
+        }
+      }
+      async function requestApi(url, data) {
         const r = await fetch(
           '/api/' + url,
           data
@@ -919,12 +938,15 @@
         if (r.status === 422)
           throw Error('Проверьте дату и время. При переходе на летнее время некоторые часы пропускаются.');
         if (!r.ok)
-          throw Error(
-            r.status === 400
-              ? 'Проверьте поля и длину значений в байтах.'
-              : r.status === 409
-                ? 'Конфигурация изменилась. Обновите страницу.'
-                : 'Ошибка HTTP ' + r.status,
+          throw Object.assign(
+            Error(
+              r.status === 400
+                ? 'Проверьте поля и длину значений в байтах.'
+                : r.status === 409
+                  ? 'Конфигурация изменилась. Обновите страницу.'
+                  : 'Ошибка HTTP ' + r.status,
+            ),
+            { status: r.status },
           );
         return r.json();
       }
@@ -1124,7 +1146,7 @@
         }
       }
       async function sampleDisplay() {
-        if (page || sampling || working || document.hidden || !state || state.recovery) return;
+        if (page || sampling || refreshing || working || document.hidden || !state || state.recovery) return;
         sampling = true;
         try {
           const d = await api('display');
@@ -1353,12 +1375,13 @@
           secret('key', 'Ключ API Narodmon', cfg.hasKey) +
           num('poll', 'Интервал, с', cfg.poll, 60, 3600) +
           num('radius', 'Радиус, км', cfg.radius, 1, 111) +
-          num('limit', 'Станций в запросе', cfg.limit, 1, 20) +
+          num('limit', 'Станций в запросе (максимум)', cfg.limit, 1, 20) +
           '<label class="wide">Температура при автоматическом выборе' +
           options('rule', rules, cfg.temperatureMode) +
           '</label></div>' +
-          `<p class="hint">Средняя учитывает все свежие показания. Без экстремумов исключаем одно минимальное и одно максимальное значение. Если показаний меньше трёх, берём обычную среднюю. Закреплённая станция имеет приоритет.</p></section>
-          <section><div class="top"><h2>Станции рядом</h2><button type="button" id="reload">Обновить список</button></div>
+          `<p class="hint">Часы запрашивают публичные станции с температурой, влажностью или давлением. Их может быть меньше, чем на сайте. Доступ к чужим станциям ограничен параметром PubsLimit в разделе «Профиль → Мои приложения» на <a href="https://narodmon.ru/appdoc" target="_blank" rel="noopener noreferrer">Narodmon</a>.</p>
+          <p class="hint">Средняя учитывает все свежие показания. Без экстремумов исключаем одно минимальное и одно максимальное значение. Если показаний меньше трёх, берём обычную среднюю. Закреплённая станция имеет приоритет.</p></section>
+          <section><div class="top"><h2>Станции рядом</h2><button type="button" id="reload">Обновить список</button></div><p class="hint" id="stationSummary"></p>
           <div class="row mapTools"><button type="button" id="locate" aria-pressed="false">Указать мою точку</button><button type="button" id="centerMap">К центру</button><small id="mapHint"></small></div>
           <div class="grid"><div id="radar"><div id="tiles"></div><div id="markers"></div><div class="zoom"><button type="button" id="zoomIn" aria-label="Приблизить">＋</button><button type="button" id="zoomOut" aria-label="Отдалить">−</button></div><a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div><div id="places"></div></div>
           <details><summary>Координаты центра поиска</summary><div class="fields">${num('lat', 'Широта', cfg.lat, -90, 90, 'any')}${num('lon', 'Долгота', cfg.lon, -180, 180, 'any')}</div></details><div id="pick"></div><div class="fields" id="pins"></div></section>
@@ -1513,7 +1536,7 @@
         showMap();
         places.innerHTML = stations.length
           ? ''
-          : '<p class="hint">Нет полученных станций. Проверьте ключ, координаты, время и статус запроса.</p>';
+          : '<p class="hint">Станций пока нет. После смены точки ждём ближайшего опроса Narodmon.</p>';
         stations.forEach((v, i) => {
           const a = ' type="button" data-place="' + i + '" class="' + (i === sel ? 'active' : '') + '"';
           places.innerHTML +=
@@ -1599,16 +1622,30 @@
             .join('') +
           '<p class="hint">Если выбранная станция перестанет обновляться, её показания исчезнут по истечении времени жизни. Выбор сохраняется до переключения в автоматический режим.</p>';
       }
+      let stationRequest = 0,
+        shownWeather;
       async function loadStations() {
+        const request = ++stationRequest;
+        const version = state.weatherAt;
+        shownWeather = version;
         try {
-          stations = await api('stations');
-          sel = 0;
-          if (page === 2) {
-            drawStations();
-            if (!dirty) pins();
-          }
+          const next = await api('stations');
+          if (page !== 2 || request !== stationRequest) return;
+          const keep = stations[sel]?.id;
+          stations = next;
+          sel = Math.max(
+            0,
+            stations.findIndex((s) => s.id === keep),
+          );
+          const scroll = $('places').scrollTop;
+          drawStations();
+          $('places').scrollTop = scroll;
+          if (!dirty) pins();
         } catch (e) {
-          message(e.message);
+          if (page === 2 && request === stationRequest) {
+            shownWeather = null;
+            message(e.message);
+          }
         }
       }
       function feedFields(i, f) {
@@ -1806,6 +1843,8 @@
         if (!page) sampleDisplay();
         if (page === 1) drawSteps();
         if (page === 2) {
+          stations = [];
+          sel = 0;
           mapSetup();
           drawStations();
           pins();
@@ -1935,6 +1974,22 @@
             ]);
         } else if (page === 2) {
           $('details').innerHTML = pairs(nm);
+          if (shownWeather !== s.weatherAt) loadStations();
+          const wait =
+            s.pollIn == null
+              ? ''
+              : s.pollIn
+                ? ' · Следующий запрос через ' + s.pollIn + ' с'
+                : ' · Ожидаем ответ';
+          $('stationSummary').textContent = !cfg.weather
+            ? 'Опрос выключен'
+            : 'Станций в памяти: ' +
+              s.stations +
+              ' · Радиус ' +
+              cfg.radius +
+              ' км' +
+              wait +
+              '. Список обновится автоматически.';
         } else if (page === 3)
           cfg.feeds.forEach((f, i) => {
             if ($('feedValue' + i) && !removed.has(i))
@@ -1964,6 +2019,9 @@
               ['Питание датчика', s.parasite == null ? '—' : s.parasite ? 'Паразитное' : 'Внешнее'],
               ['Ошибки 1-Wire', s.probeErrors ?? 0],
               ['Wi-Fi', s.rssi + ' дБм'],
+              ['Передача страницы', s.uiMs == null ? '—' : s.uiMs + ' мс'],
+              ['Загрузки / из кеша', (s.uiTransfers ?? 0) + ' / ' + (s.uiCached ?? 0)],
+              ['Прервано передач', s.shortTransfers ?? 0],
             ]) +
             '</div><p class="hint">Задержкой считается пауза между переключениями ламп дольше 3,75 мс. Показатели загрузки относятся к последнему запросу Narodmon.</p>';
       }
@@ -2218,8 +2276,10 @@
           btn.disabled = false;
         }
       }
+      let refreshing = false;
       async function refresh() {
-        if (document.hidden || working) return;
+        if (document.hidden || working || refreshing) return;
+        refreshing = true;
         try {
           state = await api('status');
           seen = Date.now();
@@ -2227,6 +2287,8 @@
         } catch (e) {
           $('network').className = 'warn';
           $('network').textContent = 'Нет связи с часами';
+        } finally {
+          refreshing = false;
         }
       }
       async function init() {

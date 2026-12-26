@@ -3,6 +3,7 @@
 #include <string>
 #include "RoomProbe.h"
 #include "Control.h"
+#include "WebTransfer.h"
 #include "HistoryObservation.h"
 using namespace std;
 struct Buffer {
@@ -100,7 +101,54 @@ void testRoom() {
   tick(94000);
   assert(value.valid && value.value == -.5f && r.errors == 6);
 }
+static void testHttpTransfer() {
+  struct Socket {
+    uint32_t elapsed = 0;
+    bool closed = false, blocked = false, trickle = false;
+    string data;
+    bool connected() const { return !closed; }
+    int availableForWrite() const {
+      if (blocked || (elapsed >= 100 && elapsed < 3650))
+        return 0;
+      return 536;
+    }
+    size_t write(uint8_t *bytes, size_t n) {
+      assert(n <= 536);
+      if (trickle)
+        n = 1;
+      else if (n > 155)
+        n = 155;
+      data.append(reinterpret_cast<char *>(bytes), n);
+      return n;
+    }
+    bool flush(int ms) {
+      assert(ms == 50);
+      return elapsed > 5300;
+    }
+  };
+  string input(23244, ' ');
+  for (size_t i = 0; i < input.size(); i++)
+    input[i] = char(i & 255);
+  auto send = [&](Socket &s) {
+    return transferBody(
+        s, input.size(),
+        [&](uint8_t *b, size_t pos, size_t n) {
+          assert(pos + n <= input.size());
+          memcpy(b, input.data() + pos, n);
+        },
+        [&]() { return uint32_t(UINT32_MAX - 900 + s.elapsed); }, [&]() { s.elapsed += 10; });
+  };
+  Socket slow, blocked, closed, trickle;
+  assert(send(slow) && slow.data == input && slow.elapsed > 5300);
+  blocked.blocked = true;
+  assert(!send(blocked) && blocked.elapsed == 12000);
+  trickle.trickle = true;
+  assert(!send(trickle) && trickle.elapsed == 45000);
+  closed.closed = true;
+  assert(!send(closed) && closed.elapsed == 0);
+}
 int main() {
+  testHttpTransfer();
   testRoom();
 
   control::Queue q;

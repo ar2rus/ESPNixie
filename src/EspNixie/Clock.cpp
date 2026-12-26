@@ -9,6 +9,7 @@
 #include <sys/time.h>
 #include <TZ.h>
 #include "Clock.h"
+#include "WebTransfer.h"
 #include "Control.h"
 #include "Sources.h"
 #include "HistoryObservation.h"
@@ -301,6 +302,31 @@ void render() {
   backlight(p, negative, dailySignal || id == Alarm, now);
 }
 
+uint32_t shortTransfers, uiTransfers, uiCached, lastUiMs;
+uint32_t uiActivity;
+bool loadingUi;
+void deferWeather() {
+  uiActivity = millis();
+  loadingUi = true;
+}
+template <class Copy> bool sendBody(const char *type, size_t len, Copy copy) {
+  web.setContentLength(len);
+  web.send(200, type, "");
+  auto &client = web.client();
+  bool ok = transferBody(
+      client, len, copy, []() { return uint32_t(millis()); },
+      []() {
+        if (!recovery)
+          render();
+        delay(1);
+      });
+  if (!ok) {
+    ++shortTransfers;
+    // Never let a browser reuse a socket after an incomplete HTTP body.
+    client.abort();
+  }
+  return ok;
+}
 void json(JsonDocument &doc) {
   String out;
   size_t len = measureJson(doc);
@@ -308,7 +334,11 @@ void json(JsonDocument &doc) {
     web.send(503);
     return;
   }
-  web.send(200, "application/json", out);
+  if (len <= 512)
+    web.send(200, "application/json", out);
+  else
+    sendBody("application/json", len,
+             [&](uint8_t *b, size_t pos, size_t n) { memcpy(b, out.c_str() + pos, n); });
 }
 void displayStatus() {
   auto frame = tubes::snapshot();
@@ -334,6 +364,10 @@ void status() {
   d["network"] = net == Portal ? "ap" : net == Online ? "online" : "joining";
   d["ip"] = (net == Portal ? WiFi.softAPIP() : WiFi.localIP()).toString();
   d["rssi"] = WiFi.RSSI();
+  d["uiTransfers"] = uiTransfers;
+  d["uiCached"] = uiCached;
+  d["uiMs"] = lastUiMs;
+  d["shortTransfers"] = shortTransfers;
   d["heap"] = ESP.getFreeHeap();
   d["block"] = ESP.getMaxFreeBlockSize();
   d["uptime"] = now / 1000;
@@ -382,6 +416,9 @@ void status() {
   if (gotWeather)
     d["goodAge"] = (now - lastGood) / 1000;
   d["stations"] = weather.count;
+  d["weatherAt"] = gotWeather ? lastGood : 0;
+  if (config.weather && net == Online && validTime(time(nullptr)))
+    d["pollIn"] = (pollWaitMs(now) + 999) / 1000;
   auto list = d["values"].to<JsonArray>();
   for (int i = 0; i < channels; i++) {
     auto o = list.add<JsonObject>();
@@ -619,25 +656,31 @@ void lastResponse() {
                      : preview.truncated ? "\r\n\r\n[partial body: 16384-byte limit or incomplete transfer]"
                                          : "";
   web.sendHeader("X-Content-Type-Options", "nosniff");
-  web.setContentLength(head.length() + preview.used + strlen(note));
-  web.send(200, "text/plain; charset=utf-8", head);
-  char part[384];
-  for (size_t offset = 0; offset < preview.used; offset += sizeof part) {
-    size_t n = preview.copy(part, offset, sizeof part);
-    web.sendContent(part, n);
-  }
-  if (*note)
-    web.sendContent(note);
+  sendBody("text/plain; charset=utf-8", head.length() + preview.used + strlen(note),
+           [&](uint8_t *b, size_t pos, size_t n) {
+             for (size_t i = 0; i < n; ++i, ++pos) {
+               if (pos < head.length())
+                 b[i] = head[pos];
+               else if (pos - head.length() < preview.used)
+                 b[i] = preview.byteAt(pos - head.length());
+               else
+                 b[i] = note[pos - head.length() - preview.used];
+             }
+           });
 }
 void handleWeb() {
   String uri = web.uri();
-  web.sendHeader("Cache-Control", "no-store");
+  const bool index = uri == "/" && web.method() == HTTP_GET;
+  if (!index)
+    web.sendHeader("Cache-Control", "no-store");
   if (net == Portal && uri != "/" && !uri.startsWith("/api/")) {
     web.sendHeader("Location", "http://192.168.4.1/");
     web.send(302);
     return;
   }
   if (config.adminEnabled && *config.admin && !web.authenticate("admin", config.admin)) {
+    if (index)
+      web.sendHeader("Cache-Control", "no-store");
     web.requestAuthentication(BASIC_AUTH, "ESPNixie");
     return;
   }
@@ -661,6 +704,7 @@ void handleWeb() {
     }
     if (uri == "/api/settings") {
       save();
+      deferWeather();
       return;
     }
     if (uri == "/api/light") {
@@ -678,9 +722,22 @@ void handleWeb() {
     web.send(405);
     return;
   }
-  if (uri == "/") {
+  if (index) {
+    web.sendHeader("Cache-Control", "private, no-cache");
+    web.sendHeader("ETag", uiETag);
     web.sendHeader("Content-Encoding", "gzip");
-    web.send_P(200, PSTR("text/html; charset=utf-8"), (const char *)UI, sizeof UI);
+    if (web.header("If-None-Match") == uiETag) {
+      ++uiCached;
+      web.setContentLength(sizeof UI);
+      web.send(304, "text/html; charset=utf-8", "");
+    } else {
+      ++uiTransfers;
+      uint32_t start = millis();
+      sendBody("text/html; charset=utf-8", sizeof UI,
+               [](uint8_t *b, size_t pos, size_t n) { memcpy_P(b, UI + pos, n); });
+      lastUiMs = millis() - start;
+    }
+    deferWeather();
     return;
   }
   if (uri == "/api/display") {
@@ -691,6 +748,7 @@ void handleWeb() {
     JsonDocument d;
     settingsJson(d, config, true);
     json(d);
+    deferWeather();
     return;
   }
   if (uri == "/api/status" || uri == "/narodmon_e" || uri == "/error") {
@@ -913,7 +971,7 @@ void clockSetup() {
     });
     ArduinoOTA.onEnd([]() { tubes::show({}); });
   }
-  web.collectHeaders("X-Nixie", "Sec-Fetch-Site");
+  web.collectHeaders("X-Nixie", "Sec-Fetch-Site", "If-None-Match");
   web.onNotFound(handleWeb);
   web.begin();
 }
@@ -930,8 +988,10 @@ void clockLoop() {
   web.handleClient();
   if (otaRunning && !restartPending)
     ArduinoOTA.handle();
+  if (loadingUi && due(millis(), uiActivity, 3500))
+    loadingUi = false;
   if (!restartPending && !recovery)
-    sourcesTick(net == Online);
+    sourcesTick(net == Online, !loadingUi);
   if (pendingBoot && millis() > 90000)
     readyBoot();
   static uint32_t sampled;

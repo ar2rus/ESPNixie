@@ -269,7 +269,14 @@ void selectWeather(uint32_t now) {
   }
 }
 
-void sourcesTick(bool online) {
+uint32_t pollWaitMs(uint32_t now) {
+  uint32_t wait = polled ? config.poll * 1000UL : 10000UL;
+  if (httpCode == 429 || apiCode == 429)
+    wait = max(uint32_t(900000), wait);
+  uint32_t elapsed = now - (polled ? lastPoll : 0);
+  return elapsed >= wait ? 0 : wait - elapsed;
+}
+void sourcesTick(bool online, bool allowPoll) {
   uint32_t now = millis();
   bool wasConverting = room.state == RoomProbe::Converting;
   room.tick(now, readings[3], bus, []() {
@@ -297,11 +304,7 @@ void sourcesTick(bool online) {
   }
   if (online)
     serviceCommands();
-  if (online && config.weather && validTime(time(nullptr)) &&
-      (!polled ? now > 10000
-               : due(now, lastPoll,
-                     (httpCode == 429 || apiCode == 429) ? max(900000UL, config.poll * 1000UL)
-                                                         : config.poll * 1000UL))) {
+  if (online && allowPoll && config.weather && validTime(time(nullptr)) && !pollWaitMs(now)) {
     polled = true;
     lastPoll = millis();
     uint32_t late = tubes::lateCount();
