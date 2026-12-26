@@ -38,6 +38,18 @@ struct Reading {
   }
 };
 
+inline tubes::Frame readingFrame(const Settings &settings, int source, float value) {
+  if (source < 1 || source > channels)
+    return {};
+  if (source <= 4)
+    return tubes::number(value, source == 2 ? 0 : 1, true);
+  const auto &feed = settings.feeds[source - 5];
+  // Match the final JSON key so e.g. room.temperature lines up with Narodmon and DS18B20.
+  const char *dot = strrchr(feed.field, '.');
+  const bool temperature = !strcmp(dot ? dot + 1 : feed.field, "temperature");
+  return tubes::number(value, feed.decimals, temperature);
+}
+
 // Diagnostic copy only. Always keep feeding the streaming parser past capacity.
 struct ResponsePreview {
   static constexpr size_t capacity = 16384;

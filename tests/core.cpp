@@ -431,6 +431,27 @@ int main() {
   assert(tubes::occupied(tubes::number(-10.2f, 1, true)) == 0b001110);
   assert(tubes::occupied(tubes::number(-0.2f, 1, true)) == 0b000110);
   char digits[7];
+  Settings layout;
+  auto &room = layout.feeds[0];
+  strcpy(room.field, "temperature");
+  room.decimals = 1;
+  for (int source : {1, 4, 5}) {
+    assert(tubes::decode(readingFrame(layout, source, 23.9f), digits) == 8 && !strcmp(digits, "  239 "));
+    assert(tubes::decode(readingFrame(layout, source, 0), digits) == 8 && !strcmp(digits, "   00 "));
+    auto below = readingFrame(layout, source, -4.9f);
+    assert(tubes::decode(below, digits) == 8 && !strcmp(digits, "   49 "));
+    assert(tubes::occupied(below) == 0b000110);
+  }
+  auto &nested = layout.feeds[3];
+  strcpy(nested.field, "room.temperature");
+  nested.decimals = 0;
+  assert(tubes::decode(readingFrame(layout, 8, 24), digits) == 0 && !strcmp(digits, "  24  "));
+  nested.decimals = 2;
+  assert(tubes::decode(readingFrame(layout, 8, 24.36f), digits) == 8 && !strcmp(digits, "  2436"));
+  strcpy(room.field, "power");
+  assert(tubes::decode(readingFrame(layout, 5, 23.9f), digits) == 16 && !strcmp(digits, "   239"));
+  assert(tubes::occupied(readingFrame(layout, 0, 0)) == 0);
+  assert(tubes::occupied(readingFrame(layout, channels + 1, 0)) == 0);
   for (unsigned n = 0; n < 10; n++) {
     auto same = tubes::digits(n * 111111, 6, 0, 0x15);
     assert(tubes::decode(same, digits) == 0x2a);

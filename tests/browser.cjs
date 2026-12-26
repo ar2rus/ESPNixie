@@ -60,6 +60,23 @@ const assert = require('node:assert/strict');
       assert.equal(await page.locator('#values .card').count(), 2);
       await page.click('#moreValues');
       assert.equal(await page.locator('#values .card').count(), 6);
+      const roomFrame = await page.evaluate(() => {
+        const feed = demo.settings.feeds[0],
+          reading = demo.status.values[4],
+          mode = live.mode;
+        try {
+          demo.settings.feeds[0] = { ...feed, field: 'temperature', decimals: 1 };
+          demo.status.values[4] = { v: 23.9 };
+          live.mode = 'mqtt1';
+          const { digits, dots } = display();
+          return { digits, dots };
+        } finally {
+          demo.settings.feeds[0] = feed;
+          demo.status.values[4] = reading;
+          live.mode = mode;
+        }
+      });
+      assert.deepEqual(roomFrame, { digits: '  239 ', dots: 8 });
       await page.fill('#showNumber', '000123');
       await page.click('#sendNumber');
       await page.waitForFunction(

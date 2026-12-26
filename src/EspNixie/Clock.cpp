@@ -293,7 +293,7 @@ void render() {
                 id);
   } else if (id >= 1 && id <= channels && available(id)) {
     float v = readings[id - 1].value;
-    auto frame = tubes::number(v, id > 4 ? config.feeds[id - 5].decimals : (id == 2 ? 0 : 1), id <= 4);
+    auto frame = readingFrame(config, id, v);
     if (v < 0)
       negative = tubes::occupied(frame);
     tubes::show(frame, id, negative);

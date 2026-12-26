@@ -67,8 +67,10 @@ function display(){
  let digits=hms((initialEpoch+s.utc*60)*1000+Date.now()-began),dots=42,negative=false;
  if(screen>0&&screen<=8){
    let v=s.values[screen-1].v, decimals=screen>4?c.feeds[screen-5].decimals:screen===2?0:1;
-   let n=screen>4?0:2-decimals;
-   digits=(Math.abs(v).toFixed(decimals).replace('.','')+' '.repeat(n)).padStart(6);
+   const aligned=screen<=4||c.feeds[screen-5].field.split('.').pop()==='temperature';
+   const magnitude=Math.abs(v).toFixed(decimals).replace('.','');
+   const n=aligned&&decimals<=2&&magnitude.length<=4+decimals?2-decimals:0;
+   digits=(magnitude+' '.repeat(n)).padStart(6);
    negative=v<0;dots=decimals?1<<(5-decimals-n):0;
  }
  if(screen===9){digits=live.number.padStart(6);dots=0;}
