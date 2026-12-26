@@ -174,7 +174,7 @@ struct Watch {
   }
 } watch;
 enum Action { Automatic = -1, Number = channels + 1, Alarm, Stopwatch, Countdown };
-int manual = Automatic, screen = 0, cursor = 0;
+int manual = Automatic, screen = 0, cursor = -1;
 uint32_t since, manualSince, duration, number;
 uint8_t width;
 void command(int what, uint32_t ms) {
@@ -185,7 +185,8 @@ void command(int what, uint32_t ms) {
   if (what != Stopwatch)
     watch.running = false;
   if (what == Automatic) {
-    cursor = screen = 0;
+    cursor = -1;
+    screen = 0;
     since = manualSince;
   }
 }
@@ -232,18 +233,11 @@ void render() {
   bool clockOK = validTime(time(nullptr));
   auto available = [clockOK](int id) { return id ? readings[id - 1].valid : clockOK; };
   if (manual == Automatic) {
-    if (!available(screen) || due(now, since, p.seconds[screen] * 1000UL)) {
-      if (screen)
-        screen = 0;
-      else {
-        for (int n = 0; n < channels; n++) {
-          cursor = cursor % channels + 1;
-          if (p.seconds[cursor] && available(cursor)) {
-            screen = cursor;
-            break;
-          }
-        }
-      }
+    const Sequence &seq = config.sequences[config.active];
+    if (cursor < 0 || cursor >= seq.count || !available(screen) ||
+        due(now, since, seq.steps[cursor].seconds * 1000UL)) {
+      cursor = seq.next(cursor, available);
+      screen = cursor < 0 ? 0 : seq.steps[cursor].source;
       since = now;
     }
   }
@@ -311,7 +305,11 @@ void status() {
   d["zone"] = config.zone;
   d["active"] = config.active;
   d["screen"] = manual == Automatic ? screen : manual;
-  d["probe"] = probeFound;
+  d["probe"] = readings[3].valid;
+  d["probeState"] = int(room.state);
+  d["probeErrors"] = room.errors;
+  if (room.known)
+    d["parasite"] = room.parasite;
   d["broker"] = brokerConnected;
   d["reason"] = brokerCode;
   d["invalid"] = invalidMessages;
@@ -336,6 +334,8 @@ void status() {
     }
     if (i < 3 && selected[i] >= 0)
       o["station"] = weather.list[selected[i]].id;
+    if (i == 0 && selected[i] == Weather::aggregate)
+      o["temperatureMode"] = config.temperatureMode;
   }
   json(d);
 }
@@ -419,6 +419,7 @@ void save() {
     if (locationChanged || !config.weather) {
       weather.count = weather.sampleCount = 0;
       gotWeather = false;
+      clearResponse();
     }
     selectWeather(millis());
     command(Automatic, 0);
@@ -512,6 +513,28 @@ void legacy(const String &uri) {
   }
   web.send(200);
 }
+void lastResponse() {
+  String head;
+  if (httpCode <= 0)
+    head = (httpCode || apiCode) ? String("No HTTP response. Network code ") + httpCode + ", API " + apiCode
+                                 : String("No response yet.");
+  else {
+    head = String("HTTP ") + httpCode + "\r\n" + responseHeaders + "\r\n";
+  }
+  const char *note = preview.hidden      ? "[body hidden: API key in response]"
+                     : preview.truncated ? "\r\n\r\n[partial body: 16384-byte limit or incomplete transfer]"
+                                         : "";
+  web.sendHeader("X-Content-Type-Options", "nosniff");
+  web.setContentLength(head.length() + preview.used + strlen(note));
+  web.send(200, "text/plain; charset=utf-8", head);
+  char part[384];
+  for (size_t offset = 0; offset < preview.used; offset += sizeof part) {
+    size_t n = preview.copy(part, offset, sizeof part);
+    web.sendContent(part, n);
+  }
+  if (*note)
+    web.sendContent(note);
+}
 void handleWeb() {
   String uri = web.uri();
   web.sendHeader("Cache-Control", "no-store");
@@ -570,6 +593,10 @@ void handleWeb() {
   }
   if (uri == "/api/status" || uri == "/narodmon_e" || uri == "/error") {
     status();
+    return;
+  }
+  if (uri == "/api/narodmon/response") {
+    lastResponse();
     return;
   }
   if (uri == "/api/stations" || uri == "/narodmon_r") {

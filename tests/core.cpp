@@ -1,7 +1,7 @@
 #include <cassert>
 #include <iostream>
 #include <string>
-#include "Data.h"
+#include "RoomProbe.h"
 #include "Control.h"
 #include "HistoryObservation.h"
 using namespace std;
@@ -27,7 +27,81 @@ string station(int id, int t, int distance) {
          "\"distance\":" +
          to_string(distance) + "}";
 }
+struct FakeBus {
+  bool present = false, crc = true, rom = true;
+  int starts = 0, searches = 0;
+  int16_t raw = 374;
+  void begin(int pin) { assert(pin == 16); }
+  bool reset() { return present; }
+  void reset_search() {}
+  bool search(uint8_t *addr) {
+    searches++;
+    addr[0] = 0x28;
+    return true;
+  }
+  bool validAddress(uint8_t *) { return rom; }
+  bool readPowerSupply(uint8_t *) { return false; }
+  void select(uint8_t *addr) { assert(addr[0] == 0x28); }
+  void write(int cmd, bool powered) {
+    assert(cmd == 0x44 && !powered);
+    starts++;
+  }
+  void depower() {}
+  bool readScratchPad(uint8_t *, uint8_t *data) {
+    data[0] = uint8_t(raw);
+    data[1] = uint8_t(uint16_t(raw) >> 8);
+    data[4] = 0x7f;
+    data[8] = 42;
+    return present;
+  }
+  int crc8(uint8_t *, int len) {
+    assert(len == 8);
+    return crc ? 42 : 0;
+  }
+};
+void testRoom() {
+  RoomProbe r;
+  Reading value;
+  FakeBus b;
+  bool high = false;
+  auto tick = [&](uint32_t t) { r.tick(t, value, b, b, [&]() { return high; }); };
+  tick(0);
+  assert(r.state == RoomProbe::LineLow && !value.valid);
+  high = true;
+  tick(5000);
+  assert(r.state == RoomProbe::NoPresence && !value.valid);
+  b.present = true;
+  b.rom = false;
+  tick(10000);
+  assert(r.state == RoomProbe::RomCrc && !b.starts);
+  b.rom = true;
+  tick(15000);
+  tick(15799);
+  assert(r.state == RoomProbe::Converting && !value.valid);
+  tick(15800);
+  assert(value.valid && value.value == 23.375f && r.state == RoomProbe::Ready);
+  tick(75800);
+  assert(b.starts == 2 && b.searches == 2);
+  b.crc = false;
+  tick(76600);
+  assert(r.state == RoomProbe::DataCrc && !value.valid);
+  b.crc = true;
+  b.raw = -127 * 16;
+  tick(81600);
+  tick(82400);
+  assert(!value.valid && r.state == RoomProbe::Range);
+  b.raw = 85 * 16;
+  tick(87400);
+  tick(88200);
+  assert(!value.valid && r.state == RoomProbe::PowerUp);
+  b.raw = -8;
+  tick(93200);
+  tick(94000);
+  assert(value.valid && value.value == -.5f && r.errors == 6);
+}
 int main() {
+  testRoom();
+
   control::Queue q;
   control::Command cmd;
   assert(!q.push("alarm", "on", true) && !q.pop(cmd));
@@ -58,13 +132,22 @@ int main() {
   assert(!readBody(w, body) && w.count == 3);
   assert(w.pick(0, s, 10) == 2 && w.pick(1, s, 10) == -1 && w.pick(2, s, 10) == 0);
   assert(abs(w.list[0].values[2].value - 759.81f) < 0.1);
-  s.secondMin = false;
+  Reading average;
+  s.temperatureMode = Mean;
+  assert(w.pick(0, s, 10, &average) == Weather::aggregate && average.value == -1.7f && average.age(10) == 10);
+  s.temperatureMode = TrimmedMean;
+  assert(w.pick(0, s, 10, &average) == Weather::aggregate && average.value == -1.f);
+  assert(w.pick(0, s, 1790010) == -1);
+  s.pin[0] = 1;
+  assert(w.pick(0, s, 10, &average) == 0 && average.value == 2.f);
+  s.pin[0] = 0;
+  s.temperatureMode = Nearest;
   assert(w.pick(0, s, 10) == 0);
   s.pin[0] = 2;
   assert(w.pick(0, s, 10) == 1);
   assert(w.pick(0, s, 1790010) == -1);
   s.pin[0] = 0;
-  s.secondMin = true;
+  s.temperatureMode = SecondMinimum;
   Weather single;
   assert(!readBody(single, "{\"devices\":[" + station(4, 3, 7) + "]}") && single.pick(0, s, 10) == 0);
   for (size_t i = 0; i < body.size(); i++) {
@@ -85,10 +168,59 @@ int main() {
   Reading chosen;
   assert(!readBody(multi, "{\"devices\":[" + multiple + "]}"));
   assert(multi.pick(0, s, 10, &chosen) == 0 && chosen.value == -3);
+  s.temperatureMode = TrimmedMean;
+  assert(multi.pick(0, s, 10, &chosen) == Weather::aggregate && chosen.value == -5.f);
+  assert(single.pick(0, s, 10, &chosen) == Weather::aggregate && chosen.value == 3);
+  multi.samples[2] = {-70, 11, 0};
+  multi.samples[3] = {90, 12, 0};
+  multi.sampleCount = 4;
+  assert(multi.pick(0, s, 10, &chosen) == Weather::aggregate && chosen.value == -5.f);
+  multi.samples[3].lag = 1799;
+  assert(multi.pick(0, s, 1010, &chosen) == Weather::aggregate && chosen.value == -7.f);
+  s.temperatureMode = SecondMinimum;
   Weather full;
   assert(!readBody(full, group + "]}") && full.count == 20);
   Weather overflow;
   assert(readBody(overflow, group + "," + station(21, 5, 4) + "]}") != 0);
+  ResponsePreview raw;
+  for (char c : body)
+    raw.append(c);
+  raw.finish("placeholder", false);
+  char window[97];
+  string copy;
+  for (size_t offset = 0; offset < raw.used; offset += sizeof window)
+    copy.append(window, raw.copy(window, offset, sizeof window));
+  assert(!raw.hidden && !raw.truncated && body == copy);
+  for (unsigned i = 0; i < raw.capacity; i++)
+    raw.append('a');
+  raw.finish("placeholder", false);
+  assert(raw.used == raw.capacity && raw.truncated);
+  raw.reset();
+  for (size_t i = 0; i < raw.capacity; i++)
+    raw.append(uint8_t(i));
+  raw.finish("", false);
+  assert(!raw.truncated && raw.used == raw.capacity);
+  for (size_t i = 0; i < raw.capacity; i++)
+    assert(raw.byteAt(i) == uint8_t(i));
+  raw.reset();
+  for (char c : string("oops token"))
+    raw.append(c);
+  raw.finish("token", false);
+  assert(raw.hidden && !raw.used);
+  raw.reset();
+  raw.finish("token", true);
+  assert(!raw.hidden && raw.truncated);
+  Sequence seq = s.sequences[0];
+  assert(seq.count == 4 && s.sequences[1].count == 1 && s.sequences[2].count == 16);
+  auto all = [](int) { return true; };
+  auto dataOnly = [](int id) { return id != 0; };
+  assert(seq.next(-1, all) == 0 && seq.next(3, all) == 0 && seq.next(0, dataOnly) == 1);
+  seq.steps[1].enabled = false;
+  assert(seq.next(0, all) == 2 && seq.next(0, dataOnly) == 3);
+  seq.steps[3].enabled = false;
+  assert(seq.next(-1, dataOnly) == -1);
+  seq.count = 0;
+  assert(seq.next(-1, all) == -1);
   Feed feed;
   Packet p;
   float v;
@@ -115,6 +247,9 @@ int main() {
   d["modes"][1]["light"] = true;
   d["modes"][1]["brightness"] = 255;
   d["active"] = 1;
+  d["modes"][1]["steps"][0]["source"] = 8;
+  d["modes"][1]["steps"][0]["seconds"] = 99;
+  d["modes"][1]["steps"][0]["enabled"] = false;
   assert(settingsJson(d, s, false) && !strcmp(s.key, "not-a-real-key") && s.active == 1 && s.modes[1].light &&
          s.modes[1].brightness == 255);
   s.modes[1].minus = 0x44ccff;
@@ -137,6 +272,20 @@ int main() {
   assert(boot.zone == 14 && boot.pin[0] == 42 && boot.active == 1 && boot.modes[1].light &&
          boot.modes[1].brightness == 255 && boot.modes[1].minus == 0x44ccff &&
          boot.modes[1].color == 0x120078 && boot.controlEnabled);
+  assert(!boot.sequences[1].steps[0].enabled && boot.sequences[1].steps[0].seconds == 99 &&
+         boot.sequences[1].steps[0].source == 8);
+  constexpr size_t oldLength = offsetof(Settings, sequences);
+  uint8_t old[oldLength + 4];
+  memcpy(old, &s, oldLength);
+  memcpy(old, &firstVersion, 4);
+  old[offsetof(Settings, modes) + offsetof(Profile, legacySeconds) + 1] = 11;
+  uint32_t oldSum = digest(old, oldLength);
+  memcpy(old + oldLength, &oldSum, 4);
+  assert(restoreSettings(boot, old, sizeof old, digest) && boot.version == currentVersion);
+  assert(boot.modes[1].light && boot.sequences[1].steps[0].source == 0 &&
+         boot.sequences[0].steps[1].seconds == 11);
+  old[10] ^= 1;
+  assert(!restoreSettings(boot, old, sizeof old, digest));
   stored[55] ^= 1;
   Settings defaults;
   assert(!restoreSettings(defaults, stored, sizeof stored, digest) && defaults.zone == 4);
@@ -144,7 +293,17 @@ int main() {
   d["poll"] = 59;
   assert(!settingsJson(d, s, false));
   d["poll"] = 150;
-  d["modes"][2]["seconds"][0] = 0;
+  d["temperatureMode"] = 4;
+  assert(!settingsJson(d, s, false));
+  d["temperatureMode"] = TrimmedMean;
+  d["modes"][2]["steps"][0]["seconds"] = 0;
+  assert(!settingsJson(d, s, false));
+  d["modes"][2]["steps"][0]["seconds"] = 240;
+  d["modes"][2]["steps"][0]["source"] = 9;
+  assert(!settingsJson(d, s, false));
+  d["modes"][2]["steps"][0]["source"] = 2;
+  assert(settingsJson(d, s, false));
+  d["modes"][2]["steps"].as<JsonArray>().add<JsonObject>();
   assert(!settingsJson(d, s, false));
   s.dhcp = false;
   strcpy(s.ip, "192.168.3.130");

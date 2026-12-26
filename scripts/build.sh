@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 export ARDUINO_DIRECTORIES_USER="${ARDUINO_DIRECTORIES_USER:-$PWD/build/arduino}"
 python3 scripts/ui.py
 mkdir -p build
-"${ARDUINO_CLI:-arduino-cli}" compile --fqbn esp8266:esp8266:generic:xtal=160,FlashMode=dout,eesz=autoflash,ip=lm2f \
+"${ARDUINO_CLI:-arduino-cli}" compile --fqbn esp8266:esp8266:generic:xtal=160,FlashMode=dout,eesz=autoflash,ip=lm2f,mmu=3216 \
   --jobs 6 --build-path "$PWD/build/sketch" src/EspNixie
 cp build/sketch/EspNixie.ino.bin build/ESPNixie.bin
 python3 scripts/package.py

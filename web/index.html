@@ -444,6 +444,95 @@
         padding: 15px 0;
         z-index: 3;
       }
+      #steps {
+        margin: 18px 0 0;
+      }
+      .step {
+        display: grid;
+        align-items: center;
+        grid-template-columns: 28px 46px minmax(0, 1fr) 108px auto;
+        gap: 16px;
+        padding: 13px 0;
+        border-top: 1px solid var(--line);
+      }
+      .index {
+        color: var(--muted);
+        font:
+          14px ui-monospace,
+          monospace;
+      }
+      .step label,
+      .moves,
+      .addRow {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .step input[type='number'],
+      .step select,
+      .addRow select {
+        margin: 0;
+      }
+      .moves button {
+        padding: 0;
+        width: 38px;
+        height: 38px;
+        font-size: 19px;
+        font-weight: 400;
+      }
+      .moves button:disabled {
+        opacity: 0.25;
+      }
+      .moves button:last-child {
+        color: #ebac99;
+      }
+      .muted select,
+      .muted label {
+        opacity: 0.58;
+      }
+      .addRow {
+        padding-top: 18px;
+        border-top: 1px solid var(--line);
+        gap: 14px;
+      }
+      #addStep {
+        color: var(--accent);
+        border-color: #98643d;
+      }
+      #newFeed {
+        min-width: 0;
+        margin: 20px 0 0;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 12px;
+      }
+      @media (max-width: 680px) {
+        .step {
+          grid-template-columns: 20px 42px minmax(0, 1fr);
+          gap: 12px 10px;
+        }
+        .step label {
+          grid-column: 1/3;
+        }
+        .step input[type='number'] {
+          padding: 9px 5px;
+        }
+        .moves {
+          justify-content: flex-end;
+        }
+        .addRow {
+          flex-direction: column;
+          align-items: stretch;
+        }
+      }
+      #osm {
+        width: 100%;
+        height: 380px;
+        margin-top: 12px;
+        border: 0;
+        border-radius: 12px;
+        background: #303030;
+      }
       #radar {
         position: relative;
         width: 100%;
@@ -860,8 +949,12 @@
             .catch((e) => message('Не удалось сохранить. ' + e.message));
         }, 160);
       }
+      const maxSteps = 16;
+      let steps, feeds;
       function profile() {
         const p = cfg.modes[edit];
+        steps = p.steps.map((v) => ({ ...v }));
+        feeds = cfg.feeds.map((v) => ({ ...v }));
         return (
           '<section><div class="top"><h2>Настройка профиля</h2>' +
           options('edit', paths(), edit) +
@@ -869,13 +962,115 @@
           field('name', 'Название', p.name, 'text', 'required maxlength="32"') +
           field('blink', 'Мигание точек', p.blink, 'checkbox') +
           '</div></section>' +
-          '<section><h2>Длительность показа</h2><p class="hint">Между показаниями всегда появляется время. Ноль отключает показ. Если данных нет или они устарели, часы пропустят этот экран.</p><div class="fields">' +
-          p.seconds
-            .map((n, i) => num('d' + i, (i ? title(i - 1) : 'Время') + ', с', n, i ? 0 : 1, 240))
-            .join('') +
-          '</div></section>'
+          `<section>
+          <div class="top"><h2>Порядок показа</h2><output id="summary"></output></div>
+          <p class="hint">Экраны идут по кругу. Любое значение можно повторить или временно скрыть. Устаревшие данные пропускаются. Если показывать нечего, остаётся время.</p>
+          <div id="steps"></div>
+          <div class="addRow"><select id="newSource" aria-label="Источник нового экрана"></select>
+          <button type="button" id="addStep">＋ Добавить экран</button></div>
+          <fieldset id="newFeed" disabled hidden>
+          <legend>Новый канал MQTT</legend>
+          <div class="fields">${feedFields('New', { topic: '', name: '', field: '', decimals: 0, ttl: 300 })}</div>
+          <p class="hint">Для простого числа оставьте путь пустым. Канал будет доступен во всех профилях. При сохранении новой подписки часы перезапустятся. Брокер настраивается во вкладке MQTT.</p>
+          </fieldset>
+          <p id="stepHelp" class="hint"></p></section>`
         );
       }
+      function sourceOptions(chosen, adding = false) {
+        const opt = (id, name) =>
+          `<option value="${id}" ${chosen === id ? 'selected' : ''}>${esc(name)}</option>`;
+        const items = feeds
+          .map((f, i) =>
+            f.topic || chosen === 5 + i
+              ? opt(5 + i, 'MQTT · ' + (f.topic ? f.name || f.topic : 'Канал ' + (i + 1) + ' без топика'))
+              : '',
+          )
+          .join('');
+        const custom = adding && feeds.some((f) => !f.topic) ? opt(-1, '＋ Новый топик MQTT…') : '';
+        return (
+          opt(0, 'Время') +
+          opt(4, 'DS18B20 · В комнате') +
+          '<optgroup label="Narodmon">' +
+          ['Температура', 'Влажность', 'Давление'].map((n, i) => opt(1 + i, 'Narodmon · ' + n)).join('') +
+          '</optgroup>' +
+          (items || custom ? '<optgroup label="MQTT">' + items + custom + '</optgroup>' : '')
+        );
+      }
+      function drawSteps() {
+        $('steps').innerHTML =
+          steps
+            .map((v, i) => {
+              const btn = (k, label, text, off = false) =>
+                `<button type="button" data-move="${k}" aria-label="${label} экран ${i + 1}" title="${label}" ${off ? 'disabled' : ''}>${text}</button>`;
+              return `<div class="step" data-row="${i}">
+          <span class="index">${String(i + 1).padStart(2, '0')}</span>
+          <input type="checkbox" aria-label="Показывать экран ${i + 1}" id="on${i}" ${v.enabled ? 'checked' : ''}>
+          <select aria-label="Источник экрана ${i + 1}" id="src${i}">${sourceOptions(v.source)}</select>
+          <label><input id="sec${i}" type="number" aria-label="Длительность экрана ${i + 1} в секундах" min="1" max="240" required value="${v.seconds ?? ''}"> с</label>
+          <div class="moves">${btn(-1, 'Поднять', '↑', !i)}${btn(1, 'Опустить', '↓', i === steps.length - 1)}${btn(0, 'Удалить', '×')}</div></div>`;
+            })
+            .join('') || '<p class="hint">Список пуст. Выберите первый источник ниже.</p>';
+        $('newSource').innerHTML = sourceOptions(0, true);
+        const full = steps.length >= maxSteps;
+        $('newSource').disabled = $('addStep').disabled = full;
+        $('stepHelp').textContent = full
+          ? 'В профиле уже 16 экранов. Удалите один, чтобы добавить новый.'
+          : feeds.every((f) => f.topic)
+            ? 'Все четыре канала заняты. Изменить подписки можно во вкладке MQTT.'
+            : 'В профиле до 16 экранов. Для всех профилей доступны 4 канала MQTT.';
+        resetNewFeed();
+        summarize();
+      }
+      function resetNewFeed() {
+        const custom = +$('newSource').value === -1;
+        $('newFeed').disabled = $('newFeed').hidden = !custom;
+        $('topicNew').required = custom;
+        $('addStep').textContent = custom ? '＋ Добавить канал и экран' : '＋ Добавить экран';
+      }
+      function summarize() {
+        let n = 0,
+          seconds = 0;
+        steps.forEach((v, i) => {
+          const row = $('on' + i).closest('.step');
+          row.classList.toggle('muted', !v.enabled);
+          if (v.enabled) {
+            n++;
+            seconds += v.seconds || 0;
+          }
+        });
+        $('summary').textContent = n + ' из ' + steps.length + ' · ' + seconds + ' с за цикл';
+      }
+      function editStep(button) {
+        const selected = $('newSource').value;
+        if (button.id === 'addStep') {
+          if (steps.length >= maxSteps) return;
+          let source = +$('newSource').value;
+          if (source === -1) {
+            const i = feeds.findIndex((f) => !f.topic);
+            if (i < 0 || !$('view').reportValidity()) return;
+            const f = feeds[i];
+            for (const k of Object.keys(f)) {
+              const input = $(k + 'New');
+              f[k] = input.type === 'number' ? +input.value : input.value;
+              input.value = input.defaultValue;
+            }
+            source = 5 + i;
+          }
+          steps.push({ source, enabled: true, seconds: source ? 3 : 7 });
+        } else {
+          const i = +button.closest('.step').dataset.row;
+          const move = +button.dataset.move;
+          if (!move) steps.splice(i, 1);
+          else [steps[i], steps[i + move]] = [steps[i + move], steps[i]];
+        }
+        drawSteps();
+        if (button.id !== 'addStep' && !$('newSource').disabled) {
+          $('newSource').value = selected;
+          resetNewFeed();
+        }
+        markDirty();
+      }
+      const rules = ['Ближайшая станция', 'Второй минимум', 'Средняя', 'Средняя без экстремумов'];
       function weatherForm() {
         return (
           '<section><div class="top"><h2>Публичные станции</h2>' +
@@ -888,19 +1083,59 @@
           num('radius', 'Радиус, км', cfg.radius, 1, 111) +
           num('limit', 'Станций в запросе', cfg.limit, 1, 20) +
           '<label class="wide">Температура при автоматическом выборе' +
-          options('rule', ['Ближайшая станция', 'Второй минимум'], Number(cfg.secondMin)) +
+          options('rule', rules, cfg.temperatureMode) +
           '</label></div>' +
-          '<p class="hint">Для второго минимума нужно два показания. Если доступно одно, увидите его. Для влажности и давления автоматически выбирается ближайшая станция.</p></section>' +
-          '<section><div class="top"><h2>Станции рядом</h2><button type="button" id="reload">Обновить список</button></div><p class="hint">Схема последнего ответа. Центр — сохранённые координаты, север вверху. Выберите станцию по номеру или из списка.</p>' +
-          '<div class="grid"><div id="radar"></div><div id="places"></div></div><div id="pick"></div><div class="fields" id="pins"></div></section><div id="details"></div>'
+          `<p class="hint">Средняя учитывает все свежие показания. Без экстремумов исключаем одно минимальное и одно максимальное значение. Если показаний меньше трёх, берём обычную среднюю. Закреплённая станция имеет приоритет.</p></section>
+          <section><div class="top"><h2>Станции рядом</h2><div class="row"><button type="button" id="toggleMap" aria-pressed="false">Карта OSM</button><button type="button" id="reload">Обновить список</button></div></div>
+          <p class="hint" id="mapHint">Север вверху, в центре — сохранённые координаты. Выберите станцию на схеме или в списке. Карта загружается с OpenStreetMap по кнопке.</p>
+          <div class="grid"><div id="radar"></div><iframe hidden id="osm" title="Карта OpenStreetMap"></iframe><div id="places"></div></div><div id="pick"></div><div class="fields" id="pins"></div></section>
+          <section><div class="top"><h2>Последний ответ</h2><a id="raw" target="_blank" rel="noopener" href="/api/narodmon/response">Открыть HTTP-ответ ↗</a></div>
+          <div id="details"></div>
+          <p class="hint">Сохранены код, основные заголовки и первые 16 КиБ тела ответа. Просмотр не запрашивает данные повторно.</p></section>`
         );
+      }
+      function showMap() {
+        const frame = $('osm'),
+          open = !frame.hidden,
+          station = stations[sel];
+        $('toggleMap').setAttribute('aria-pressed', String(open));
+        $('toggleMap').textContent = open ? 'Схема' : 'Карта OSM';
+        $('radar').hidden = open || !stations.length;
+        if (!open) {
+          frame.removeAttribute('src');
+          $('mapHint').textContent =
+            'Север вверху, в центре — сохранённые координаты. Выберите станцию на схеме или в списке. Карта загружается с OpenStreetMap по кнопке.';
+          return;
+        }
+        const found = station?.lat != null && station?.lon != null;
+        const lat = found ? station.lat : cfg.lat,
+          lon = found ? station.lon : cfg.lon;
+        const dy = (found ? 1.6 : cfg.radius) / 111,
+          dx = dy / Math.max(0.05, Math.cos((lat * Math.PI) / 180));
+        const bounds = [
+          Math.max(-180, lon - dx),
+          Math.max(-85, lat - dy),
+          Math.min(180, lon + dx),
+          Math.min(85, lat + dy),
+        ].map((v) => v.toFixed(5));
+        const url =
+          'https://www.openstreetmap.org/export/embed.html?bbox=' +
+          bounds.join(',') +
+          '&layer=mapnik&marker=' +
+          lat +
+          ',' +
+          lon;
+        if (frame.src !== url) frame.src = url;
+        $('mapHint').textContent = found
+          ? 'На карте — станция № ' + station.id + '. Выберите другую в списке, чтобы переместить метку.'
+          : 'На карте — сохранённый центр поиска. Координат выбранной станции пока нет.';
       }
       function drawStations() {
         if (!$('places')) return;
         const radar = $('radar'),
           places = $('places'),
           s = stations[sel];
-        radar.hidden = !stations.length;
+        showMap();
         places.innerHTML = stations.length
           ? ''
           : '<p class="hint">Нет полученных станций. Проверьте ключ, координаты, время и статус запроса.</p>';
@@ -1018,6 +1253,33 @@
           message(e.message);
         }
       }
+      function feedFields(i, f) {
+        return (
+          field(
+            'name' + i,
+            'Название и единицы',
+            f.name,
+            'text',
+            'maxlength="32" placeholder="Например, CO₂, ppm"',
+          ) +
+          field(
+            'topic' + i,
+            'Топик',
+            f.topic,
+            'text',
+            'maxlength="96" pattern="[^+#]*" placeholder="home/room/air"',
+          ) +
+          field(
+            'field' + i,
+            'Путь к числу в JSON',
+            f.field,
+            'text',
+            'maxlength="40" placeholder="Например, air.co2"',
+          ) +
+          num('ttl' + i, 'Срок годности, с', f.ttl, 5, 65535) +
+          num('decimals' + i, 'Цифр после запятой', f.decimals, 0, 3)
+        );
+      }
       function mqttForm() {
         return (
           '<section><div class="top"><h2>Брокер MQTT</h2>' +
@@ -1042,23 +1304,7 @@
                 '</h2><output id="feedValue' +
                 i +
                 '"></output></div><div class="fields">' +
-                field(
-                  'name' + i,
-                  'Название и единицы',
-                  f.name,
-                  'text',
-                  'maxlength="32" placeholder="Например, CO₂, ppm"',
-                ) +
-                field('topic' + i, 'Топик', f.topic, 'text', 'maxlength="96" placeholder="home/room/air"') +
-                field(
-                  'field' + i,
-                  'Путь к числу в JSON',
-                  f.field,
-                  'text',
-                  'maxlength="40" placeholder="Например, air.co2"',
-                ) +
-                num('ttl' + i, 'Срок годности, с', f.ttl, 5, 65535) +
-                num('decimals' + i, 'Цифр после запятой', f.decimals, 0, 3) +
+                feedFields(i, f) +
                 '</div>' +
                 '<p class="hint">Для простого числа оставьте путь пустым. Для relayController укажите temperature. Пустой топик отключает канал.</p></section>',
             )
@@ -1136,6 +1382,7 @@
           (page && page !== 5
             ? '<div class="bar top"><small id="saveHint">Изменения хранятся в часах</small><button class="primary" type="submit">Сохранить</button></div>'
             : '');
+        if (page === 1) drawSteps();
         if (page === 2) {
           drawStations();
           pins();
@@ -1144,6 +1391,23 @@
         conditions();
         update();
         return true;
+      }
+      function probeState(s) {
+        const states = [
+          'Запуск',
+          'Измерение…',
+          'В сети',
+          'Линия удерживается в нуле',
+          'Нет отклика',
+          'Адрес не найден',
+          'Ошибка CRC адреса',
+          'Не DS18B20',
+          'Нет данных измерения',
+          'Ошибка CRC данных',
+          'Вне диапазона',
+          'Перепроверка +85 °C',
+        ];
+        return states[s.probeState] || (s.probe ? 'В сети' : 'Недоступен');
       }
       function update() {
         const s = state;
@@ -1216,7 +1480,15 @@
                   '</span></div><small>' +
                   (v.v == null
                     ? 'Нет данных'
-                    : (v.station ? '№ ' + v.station : i === 3 ? 'DS18B20' : 'MQTT') + ' · ' + age(v.age)) +
+                    : (v.station
+                        ? '№ ' + v.station
+                        : i < 3
+                          ? rules[v.temperatureMode] || 'Narodmon'
+                          : i === 3
+                            ? 'DS18B20'
+                            : 'MQTT') +
+                      ' · ' +
+                      age(v.age)) +
                   '</small></div>',
             )
             .join('');
@@ -1224,15 +1496,16 @@
             diag('Источники', [
               ['Narodmon', health],
               ['MQTT', mq],
-              ['DS18B20', s.probe ? 'Подключён' : 'Нет данных'],
+              ['DS18B20', probeState(s)],
             ]) +
             diag('Часы', [
               ['Сигнал Wi-Fi', s.network === 'online' ? s.rssi + ' дБм' : '—'],
               ['Синхронизация NTP', s.sync ? age(s.epoch - s.sync) : 'Ожидание'],
               ['Без перезагрузки', age(s.uptime)],
             ]);
-        } else if (page === 2) $('details').innerHTML = diag('Последний ответ', nm);
-        else if (page === 3)
+        } else if (page === 2) {
+          $('details').innerHTML = pairs(nm);
+        } else if (page === 3)
           cfg.feeds.forEach((f, i) => ($('feedValue' + i).textContent = fmt(i + 4, s.values[i + 4].v)));
         else if (page === 5)
           $('details').innerHTML =
@@ -1254,7 +1527,9 @@
               ['MQTT', mq],
               ['Ошибки подписок', s.subErrors],
               ['Отклонено сообщений', s.invalid],
-              ['Датчик в комнате', s.probe ? 'В сети' : 'Недоступен'],
+              ['DS18B20 · GPIO16', probeState(s)],
+              ['Питание датчика', s.parasite == null ? '—' : s.parasite ? 'Паразитное' : 'Внешнее'],
+              ['Ошибки 1-Wire', s.probeErrors ?? 0],
               ['Wi-Fi', s.rssi + ' дБм'],
             ]) +
             '</div><p class="hint">Задержкой считается пауза между переключениями ламп дольше 3,75 мс. Показатели загрузки относятся к последнему запросу Narodmon.</p>';
@@ -1275,11 +1550,12 @@
           const p = next.modes[edit];
           copy(p, 'name');
           copy(p, 'blink');
-          p.seconds.forEach((_, i) => copy(p.seconds, i, 'd' + i));
+          p.steps = steps;
+          next.feeds = feeds;
         } else if (page === 2) {
           for (const k of ['key', 'clearKey', 'weather', 'radius', 'lat', 'lon', 'limit', 'poll'])
             copy(next, k);
-          next.secondMin = !!+$('rule').value;
+          next.temperatureMode = +$('rule').value;
           next.pin.forEach((_, i) => copy(next.pin, i, 'pin' + i));
         } else if (page === 3) {
           for (const k of [
@@ -1328,13 +1604,31 @@
           lighting();
           return;
         }
-        if (e.target.id !== 'edit') {
-          dirty = true;
-          document.querySelector('.bar').style.position = 'sticky';
-          conditions();
-          $('saveHint').textContent = 'Есть несохранённые изменения';
+        if (e.target.id === 'edit') return;
+        if (page === 1) {
+          if (e.target.id === 'newSource') {
+            resetNewFeed();
+            return;
+          }
+          const row = e.target.closest('.step');
+          if (row) {
+            const i = +row.dataset.row;
+            steps[i] = {
+              source: +$('src' + i).value,
+              seconds: $('sec' + i).value === '' ? null : +$('sec' + i).value,
+              enabled: $('on' + i).checked,
+            };
+            summarize();
+          }
         }
+        markDirty();
       };
+      function markDirty() {
+        dirty = true;
+        document.querySelector('.bar').style.position = 'sticky';
+        conditions();
+        $('saveHint').textContent = 'Есть несохранённые изменения';
+      }
       $('view').onchange = (e) => {
         if (e.target.id === 'edit') {
           const before = edit;
@@ -1348,6 +1642,11 @@
       $('view').onclick = (e) => {
         const b = e.target.closest('button');
         if (!b) return;
+        if (b.id === 'addStep' || b.dataset.move != null) editStep(b);
+        if (b.id === 'toggleMap') {
+          $('osm').hidden = !$('osm').hidden;
+          showMap();
+        }
         if (b.id === 'reload') loadStations();
         if (b.dataset.place != null) {
           sel = +b.dataset.place;
@@ -1367,6 +1666,10 @@
       $('view').onsubmit = async (e) => {
         e.preventDefault();
         if (!page || page === 5 || working) return;
+        if (page === 1 && !$('newFeed').hidden) {
+          message('Сначала добавьте канал и экран или выберите другой источник.');
+          return;
+        }
         const candidate = getSettings();
         working = true;
         const btn = document.querySelector('.primary');
@@ -1383,6 +1686,8 @@
             return;
           }
           cfg = await api('settings');
+          state = await api('status');
+          seen = Date.now();
           render(page, true);
           message('Настройки сохранены');
         } catch (err) {

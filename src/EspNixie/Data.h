@@ -24,6 +24,61 @@ struct Reading {
   }
 };
 
+// Diagnostic copy only. Always keep feeding the streaming parser past capacity.
+struct ResponsePreview {
+  static constexpr size_t capacity = 16384;
+  // MMU 3216 dedicates one unmanaged bank to us. ESP8266 requires aligned
+  // 32-bit IRAM accesses, including for the last, potentially partial word.
+#ifdef ESP8266
+#if !defined(MMU_SEC_HEAP) || defined(MMU_IRAM_HEAP) || MMU_IRAM_SIZE != 0x8000
+#error "Select mmu=3216 (16KB cache + 32KB IRAM + 16KB unshared) as in scripts/build.sh"
+#endif
+  static_assert(capacity == MMU_SEC_HEAP_SIZE, "Unexpected MMU layout");
+  volatile uint32_t *const words = reinterpret_cast<volatile uint32_t *>(MMU_SEC_HEAP);
+#else
+  volatile uint32_t words[capacity / 4]{};
+#endif
+  size_t used = 0;
+  bool truncated = false, hidden = false;
+  void reset() {
+    used = 0;
+    truncated = hidden = false;
+  }
+  void append(uint8_t c) {
+    if (used == capacity) {
+      truncated = true;
+      return;
+    }
+    const size_t index = used / 4;
+    const unsigned shift = 8 * (used % 4);
+    words[index] = (shift ? words[index] : 0U) | (uint32_t(c) << shift);
+    ++used;
+  }
+  uint8_t byteAt(size_t pos) const { return uint8_t(words[pos / 4] >> (8 * (pos % 4))); }
+  size_t copy(char *out, size_t offset, size_t length) const {
+    size_t i = 0;
+    while (i < length && offset < used)
+      out[i++] = char(byteAt(offset++));
+    return i;
+  }
+  void finish(const char *secret, bool incomplete) {
+    truncated |= incomplete;
+    const size_t n = strlen(secret);
+    if (!n)
+      return;
+    for (size_t i = 0; i < used; i++) {
+      size_t j = 0;
+      while (j < n && i + j < used && byteAt(i + j) == uint8_t(secret[j]))
+        j++;
+      if (j == n || (truncated && i + j == used && j >= 4)) {
+        used = 0;
+        hidden = true;
+        break;
+      }
+    }
+  }
+};
+
 struct Packet {
   char data[513]{};
   size_t used = 0;
@@ -94,6 +149,7 @@ struct Station {
   Reading values[3];
 };
 struct Weather {
+  static constexpr int aggregate = -2;
   Station list[20];
   uint8_t count = 0;
   uint32_t received = 0;
@@ -108,16 +164,35 @@ struct Weather {
   uint8_t sampleCount = 0;
   int pick(int type, const Settings &s, uint32_t now, Reading *result = nullptr) const {
     int best = -1, second = -1;
-    if (type == 0 && !s.pin[0] && s.secondMin) {
+    if (type == 0 && !s.pin[0] && s.temperatureMode != Nearest) {
+      int32_t total = 0;
+      int used = 0;
+      int16_t high = INT16_MIN;
+      uint16_t lag = 0;
       for (int i = 0; i < sampleCount; ++i) {
         const auto &v = samples[i];
         if ((now - received) / 1000 + v.lag >= weatherTtl[0])
           continue;
+        ++used;
+        total += v.tenths;
+        if (v.tenths > high)
+          high = v.tenths;
+        if (v.lag > lag)
+          lag = v.lag;
         if (best < 0 || v.tenths < samples[best].tenths) {
           second = best;
           best = i;
         } else if (second < 0 || v.tenths < samples[second].tenths)
           second = i;
+      }
+      if (used && s.temperatureMode >= Mean) {
+        if (s.temperatureMode == TrimmedMean && used >= 3) {
+          total -= samples[best].tenths + high;
+          used -= 2;
+        }
+        if (result)
+          result->set(roundf(float(total) / used) / 10.f, received, lag);
+        return aggregate;
       }
       int index = second < 0 ? best : second;
       if (index < 0)

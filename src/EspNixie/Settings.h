@@ -14,13 +14,45 @@ struct Feed {
 };
 struct Profile {
   char name[33]{};
-  uint8_t seconds[1 + channels]{7, 3, 0, 3, 0, 0, 0, 0, 0};
+  uint8_t legacySeconds[1 + channels]{7, 3, 0, 3, 0, 0, 0, 0, 0};
   uint32_t color = 0xffbb77, minus = 0x0000ff;
   uint8_t brightness = 40;
   bool light = false, blink = true;
 };
+constexpr int maxSteps = 16;
+struct Step {
+  uint8_t source, seconds;
+  bool enabled;
+};
+struct Sequence {
+  uint8_t count = 0;
+  Step steps[maxSteps]{};
+  void fromLegacy(const Profile &p) {
+    *this = Sequence{};
+    const auto &sec = p.legacySeconds;
+    for (int id = 1; id <= channels; id++)
+      if (sec[id]) {
+        steps[count++] = {0, sec[0], true};
+        steps[count++] = {uint8_t(id), sec[id], true};
+      }
+    if (!count)
+      steps[count++] = {0, sec[0], true};
+  }
+  template <class Available> int next(int current, Available available) const {
+    for (int n = 0; n < count; n++) {
+      current = (current + 1) % count;
+      const auto &step = steps[current];
+      if (step.enabled && available(step.source))
+        return current;
+    }
+    return -1;
+  }
+};
+static_assert(maxSteps >= 2 * channels, "legacy sequence capacity");
+enum TemperatureMode : uint8_t { Nearest, SecondMinimum, Mean, TrimmedMean };
+constexpr uint32_t firstVersion = 0x45534e01, currentVersion = 0x45534e02;
 struct Settings {
-  uint32_t version = 0x45534e01;
+  uint32_t version = currentVersion;
   char ssid[33]{}, pass[64]{}, admin[49]{}, ota[49]{};
   char ip[16]{}, gateway[16]{}, mask[16] = "255.255.255.0", dns[16]{};
   bool dhcp = true;
@@ -32,7 +64,7 @@ struct Settings {
   float lat = 0, lon = 0;
   uint8_t radius = 10, limit = 20;
   uint16_t poll = 150;
-  bool secondMin = true;
+  uint8_t temperatureMode = SecondMinimum;
   uint32_t pin[3]{};
   bool mqtt = false, controlEnabled = false, remoteReboot = false;
   char base[65]{};
@@ -41,30 +73,44 @@ struct Settings {
   Feed feeds[topics];
   uint8_t active = 0;
   Profile modes[profiles];
+  // Keep the entire v1 prefix, including the previous duration tables.
+  alignas(4) Sequence sequences[profiles];
   uint32_t checksum = 0;
+  void importDurations() {
+    for (int i = 0; i < profiles; i++)
+      sequences[i].fromLegacy(modes[i]);
+  }
   Settings() {
     strcpy(modes[0].name, "Основной");
     strcpy(modes[1].name, "Только часы");
     strcpy(modes[2].name, "Все данные");
     for (int i = 1; i <= channels; ++i) {
-      modes[1].seconds[i] = 0;
-      modes[2].seconds[i] = 3;
+      modes[1].legacySeconds[i] = 0;
+      modes[2].legacySeconds[i] = 3;
     }
+    importDurations();
   }
 };
 static_assert(sizeof(Settings) <= 4096, "EEPROM sector overflow");
 static_assert(std::is_trivially_copyable<Settings>::value, "Settings must have a stable byte representation");
 
 template <class Digest> bool restoreSettings(Settings &out, const uint8_t *src, size_t size, Digest digest) {
-  constexpr size_t length = offsetof(Settings, checksum);
-  if (!src || size != sizeof(Settings))
+  if (!src || size < sizeof(uint32_t))
     return false;
   uint32_t version, checksum;
   memcpy(&version, src, sizeof version);
-  memcpy(&checksum, src + length, sizeof checksum);
-  if (version != out.version || checksum != digest(src, length))
+  const bool legacy = version == firstVersion;
+  size_t length = legacy ? offsetof(Settings, sequences) : offsetof(Settings, checksum);
+  if ((!legacy && version != currentVersion) || size < length + sizeof checksum)
     return false;
-  memcpy(&out, src, sizeof out);
+  memcpy(&checksum, src + length, sizeof checksum);
+  if (checksum != digest(src, length))
+    return false;
+  memcpy(&out, src, length);
+  out.version = currentVersion;
+  if (legacy)
+    out.importDurations();
+  out.checksum = legacy ? 0 : checksum;
   return true;
 }
 
@@ -172,7 +218,7 @@ inline bool settingsJson(JsonDocument &doc, Settings &s, bool write) {
   NUM(radius, 1, 111);
   NUM(limit, 1, 20);
   NUM(poll, 60, 3600);
-  NUM(secondMin, 0, 1);
+  NUM(temperatureMode, Nearest, TrimmedMean);
   NUM(mqtt, 0, 1);
   NUM(controlEnabled, 0, 1);
   NUM(remoteReboot, 0, 1);
@@ -209,9 +255,21 @@ inline bool settingsJson(JsonDocument &doc, Settings &s, bool write) {
     f.num(field(o, "brightness"), v.brightness, 0, 255);
     f.num(field(o, "light"), v.light, 0, 1);
     f.num(field(o, "blink"), v.blink, 0, 1);
-    auto seconds = arr(field(o, "seconds"));
-    for (int j = 0; j <= channels; j++)
-      f.num(item(seconds, j), v.seconds[j], j ? 0 : 1, 240);
+    auto steps = arr(field(o, "steps"));
+    auto &sequence = s.sequences[i];
+    if (!write) {
+      if (steps.isNull() || steps.size() > maxSteps)
+        return false;
+      sequence = Sequence{};
+      sequence.count = steps.size();
+    }
+    for (int j = 0; j < sequence.count; j++) {
+      JsonObject row = obj(item(steps, j));
+      auto &step = sequence.steps[j];
+      f.num(field(row, "source"), step.source, 0, channels);
+      f.num(field(row, "seconds"), step.seconds, 1, 240);
+      f.num(field(row, "enabled"), step.enabled, 0, 1);
+    }
     if (!*v.name)
       f.ok = false;
   }

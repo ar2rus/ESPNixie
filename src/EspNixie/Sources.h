@@ -1,15 +1,20 @@
 #pragma once
-#include "Data.h"
+#include "RoomProbe.h"
 extern Settings config;
 extern Reading readings[channels];
 extern Weather weather;
+extern RoomProbe room;
 extern int selected[3];
 extern uint32_t lastPoll, pollDuration, pollGap, pollLate, lastGood, pollBytes, invalidMessages,
     badSubscriptions;
 extern int httpCode, apiCode, brokerCode;
-extern bool polled, brokerConnected, probeFound, gotWeather;
+extern bool polled, brokerConnected, gotWeather;
 void sourcesBegin();
 void sourcesTick(bool online);
 void selectWeather(uint32_t now);
 
 void publishChanges();
+
+extern ResponsePreview preview;
+extern char responseHeaders[256];
+void clearResponse();

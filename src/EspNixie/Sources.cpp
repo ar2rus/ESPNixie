@@ -15,8 +15,9 @@ Weather weather;
 int selected[3] = {-1, -1, -1};
 uint32_t lastPoll, pollDuration, pollGap, pollLate, lastGood, pollBytes, invalidMessages, badSubscriptions;
 int httpCode, apiCode, brokerCode;
-bool polled, brokerConnected, probeFound, gotWeather;
-static OneWire bus(16);
+bool polled, brokerConnected, gotWeather;
+RoomProbe room;
+static OneWire bus;
 static DallasTemperature probe(&bus);
 static AsyncMqttClient broker;
 static char clientId[24], uuid[33];
@@ -80,8 +81,6 @@ static void message(char *topic, char *data, AsyncMqttClientMessageProperties pr
 }
 
 void sourcesBegin() {
-  probe.begin();
-  probe.setWaitForConversion(false);
   MD5Builder id;
   id.begin();
   id.add(WiFi.macAddress());
@@ -138,10 +137,20 @@ void sourcesBegin() {
   broker.onMessage(message);
 }
 
+ResponsePreview preview;
+char responseHeaders[256];
+void clearResponse() {
+  preview.reset();
+  responseHeaders[0] = 0;
+  httpCode = apiCode = pollBytes = pollDuration = 0;
+}
+
 struct NetworkReader {
   WiFiClient &input;
+  int length;
   int read() {
-    if (pollBytes >= 65536 || due(millis(), lastPoll, 10000))
+    if ((length >= 0 && pollBytes >= uint32_t(length)) || pollBytes >= 65536 ||
+        due(millis(), lastPoll, 10000))
       return -1;
     int c = input.read();
     while (c < 0) {
@@ -150,13 +159,13 @@ struct NetworkReader {
       delay(1);
       c = input.read();
     }
+    preview.append(char(c));
     ++pollBytes;
     return c;
   }
 };
 static void pollWeather() {
-  httpCode = apiCode = 0;
-  pollBytes = 0;
+  clearResponse();
   BearSSL::X509List ca(NARODMON_CA);
   BearSSL::WiFiClientSecure client;
   client.setTrustAnchors(&ca);
@@ -169,6 +178,8 @@ static void pollWeather() {
     apiCode = -2;
     return;
   }
+  const char *names[] = {"Date", "Content-Type", "Content-Length", "Retry-After"};
+  http.collectHeaders(names, 4);
   http.addHeader(F("Content-Type"), F("application/json"));
   http.addHeader(F("Narodmon-Api-Key"), config.key);
   {
@@ -188,21 +199,35 @@ static void pollWeather() {
     serializeJson(request, body);
     httpCode = http.POST(body);
   }
-  if (httpCode == 200) {
-    std::unique_ptr<Weather> candidate(new (std::nothrow) Weather);
-    if (!candidate) {
-      apiCode = -3;
-      return;
+  if (httpCode > 0) {
+    for (const char *name : names) {
+      String value = http.header(name);
+      size_t n = strlen(responseHeaders);
+      if (value.length() && value.indexOf(config.key) < 0 &&
+          n + strlen(name) + value.length() + 4 < sizeof responseHeaders)
+        snprintf(responseHeaders + n, sizeof responseHeaders - n, "%s: %s\r\n", name, value.c_str());
     }
-    NetworkReader source{http.getStream()};
-    WeatherReader<NetworkReader> parser{source};
-    apiCode = parser.parse(*candidate, millis(), time(nullptr));
-    if (!apiCode && candidate->count) {
-      weather = *candidate;
-      lastGood = millis();
-      gotWeather = true;
-    } else if (!apiCode)
-      apiCode = -4;
+    NetworkReader source{http.getStream(), http.getSize()};
+    if (httpCode == 200) {
+      std::unique_ptr<Weather> candidate(new (std::nothrow) Weather);
+      if (!candidate) {
+        apiCode = -3;
+      } else {
+        WeatherReader<NetworkReader> parser{source};
+        apiCode = parser.parse(*candidate, millis(), time(nullptr));
+        if (!apiCode && candidate->count) {
+          weather = *candidate;
+          lastGood = millis();
+          gotWeather = true;
+        } else if (!apiCode)
+          apiCode = -4;
+      }
+    }
+    // Include trailing whitespace and HTTP error bodies without another request.
+    while (source.read() >= 0) {
+    }
+    preview.finish(config.key, source.length >= 0 ? uint32_t(source.length) != pollBytes
+                                                  : due(millis(), lastPoll, 10000));
   }
   http.end();
 }
@@ -210,30 +235,20 @@ static void pollWeather() {
 void selectWeather(uint32_t now) {
   for (int i = 0; i < 3; i++) {
     selected[i] = config.weather ? weather.pick(i, config, now, &readings[i]) : -1;
-    if (selected[i] < 0)
+    if (selected[i] == -1)
       readings[i].valid = false;
   }
 }
 
 void sourcesTick(bool online) {
   uint32_t now = millis();
-  static bool waiting, started;
-  static uint32_t start;
-  if (!started || (!waiting && due(now, start, 60000))) {
-    started = true;
-    waiting = probe.requestTemperatures().result;
-    start = millis();
-    if (!waiting)
-      probeFound = false;
-  } else if (waiting && due(now, start, 800)) {
-    waiting = false;
-    float v = probe.getTempCByIndex(0);
-    probeFound = isfinite(v) && v >= -55 && v <= 125;
-    if (probeFound)
-      readings[3].set(v, now);
-    else
-      readings[3].valid = false;
-  }
+  bool wasConverting = room.state == RoomProbe::Converting;
+  room.tick(now, readings[3], bus, probe, []() {
+    delayMicroseconds(20);
+    return digitalRead(RoomProbe::pin) == HIGH;
+  });
+  if (!wasConverting && room.state == RoomProbe::Converting)
+    room.since = millis();
   if (config.mqtt) {
     if (!online && (brokerConnected || connecting)) {
       broker.disconnect(true);
