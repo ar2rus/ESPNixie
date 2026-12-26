@@ -3,8 +3,7 @@
 #include <ESP8266HTTPClient.h>
 #include <WiFiClientSecureBearSSL.h>
 #include <MD5Builder.h>
-#include <OneWire.h>
-#include <DallasTemperature.h>
+#include "Wire16.h"
 #include <AsyncMqttClient.h>
 #include "Sources.h"
 #include "Trust.h"
@@ -13,12 +12,17 @@
 Reading readings[channels];
 Weather weather;
 int selected[3] = {-1, -1, -1};
+uint32_t headerMs, bodyMs;
 uint32_t lastPoll, pollDuration, pollGap, pollLate, lastGood, pollBytes, invalidMessages, badSubscriptions;
 int httpCode, apiCode, brokerCode;
 bool polled, brokerConnected, gotWeather;
 RoomProbe room;
-static OneWire bus;
-static DallasTemperature probe(&bus);
+static Wire16 bus;
+void lineStatus(JsonDocument &d) {
+  d["probeFamily"] = bus.family;
+  d["probeRise"] = bus.rises;
+  d["presence"] = bus.presence;
+}
 static AsyncMqttClient broker;
 static char clientId[24], uuid[33];
 static Packet packet;
@@ -142,24 +146,40 @@ char responseHeaders[256];
 void clearResponse() {
   preview.reset();
   responseHeaders[0] = 0;
-  httpCode = apiCode = pollBytes = pollDuration = 0;
+  httpCode = apiCode = pollBytes = pollDuration = headerMs = bodyMs = 0;
 }
 
 struct NetworkReader {
   WiFiClient &input;
   int length;
+  uint32_t started;
+  uint8_t bytes[256];
+  int offset = 0, size = 0;
+  bool timedOut = false;
+  NetworkReader(WiFiClient &input, int n) : input(input), length(n), started(millis()) {}
   int read() {
-    if ((length >= 0 && pollBytes >= uint32_t(length)) || pollBytes >= 65536 ||
-        due(millis(), lastPoll, 10000))
+    if ((length >= 0 && pollBytes >= uint32_t(length)) || pollBytes >= 65536 || timedOut)
       return -1;
-    int c = input.read();
-    while (c < 0) {
-      if (!input.connected() || due(millis(), lastPoll, 10000))
-        return -1;
-      delay(1);
-      c = input.read();
+    if (offset == size) {
+      offset = size = 0;
+      do {
+        if (due(millis(), started, 10000)) {
+          timedOut = true;
+          return -1;
+        }
+        // Each BearSSL read acknowledges the receive buffer. Amortize it
+        // over a block instead of re-entering the TLS engine for every byte.
+        int n = input.read(bytes, sizeof bytes);
+        if (n > 0)
+          size = n;
+        else if (!input.connected())
+          return -1;
+        else
+          delay(1);
+      } while (!size);
     }
-    preview.append(char(c));
+    const int c = bytes[offset++];
+    preview.append(c);
     ++pollBytes;
     return c;
   }
@@ -168,6 +188,8 @@ static void pollWeather() {
   clearResponse();
   BearSSL::X509List ca(NARODMON_CA);
   BearSSL::WiFiClientSecure client;
+  static BearSSL::Session session;
+  client.setSession(&session);
   client.setTrustAnchors(&ca);
   client.setBufferSizes(4096, 1024);
   HTTPClient http;
@@ -188,7 +210,7 @@ static void pollWeather() {
     request["lang"] = "ru";
     request["uuid"] = uuid;
     request["lat"] = config.lat;
-    request["lon"] = config.lon;
+    request["lng"] = config.lon;
     request["radius"] = config.radius;
     request["limit"] = config.limit;
     request["pub"] = 1;
@@ -199,6 +221,7 @@ static void pollWeather() {
     serializeJson(request, body);
     httpCode = http.POST(body);
   }
+  headerMs = millis() - lastPoll;
   if (httpCode > 0) {
     for (const char *name : names) {
       String value = http.header(name);
@@ -208,26 +231,32 @@ static void pollWeather() {
         snprintf(responseHeaders + n, sizeof responseHeaders - n, "%s: %s\r\n", name, value.c_str());
     }
     NetworkReader source{http.getStream(), http.getSize()};
+    std::unique_ptr<Weather> candidate;
     if (httpCode == 200) {
-      std::unique_ptr<Weather> candidate(new (std::nothrow) Weather);
-      if (!candidate) {
+      candidate.reset(new (std::nothrow) Weather);
+      if (!candidate)
         apiCode = -3;
-      } else {
+      else {
         WeatherReader<NetworkReader> parser{source};
         apiCode = parser.parse(*candidate, millis(), time(nullptr));
-        if (!apiCode && candidate->count) {
-          weather = *candidate;
-          lastGood = millis();
-          gotWeather = true;
-        } else if (!apiCode)
+        if (!apiCode && !candidate->count)
           apiCode = -4;
       }
     }
-    // Include trailing whitespace and HTTP error bodies without another request.
     while (source.read() >= 0) {
     }
-    preview.finish(config.key, source.length >= 0 ? uint32_t(source.length) != pollBytes
-                                                  : due(millis(), lastPoll, 10000));
+    bodyMs = millis() - source.started;
+    const bool incomplete = source.timedOut || (source.length >= 0 && uint32_t(source.length) != pollBytes);
+    preview.finish(config.key, incomplete);
+    if (candidate && !apiCode) {
+      if (incomplete)
+        apiCode = -5;
+      else {
+        weather = *candidate;
+        lastGood = millis();
+        gotWeather = true;
+      }
+    }
   }
   http.end();
 }
@@ -243,7 +272,7 @@ void selectWeather(uint32_t now) {
 void sourcesTick(bool online) {
   uint32_t now = millis();
   bool wasConverting = room.state == RoomProbe::Converting;
-  room.tick(now, readings[3], bus, probe, []() {
+  room.tick(now, readings[3], bus, []() {
     delayMicroseconds(20);
     return digitalRead(RoomProbe::pin) == HIGH;
   });

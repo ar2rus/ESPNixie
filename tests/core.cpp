@@ -33,21 +33,20 @@ struct FakeBus {
   int16_t raw = 374;
   void begin(int pin) { assert(pin == 16); }
   bool reset() { return present; }
-  void reset_search() {}
-  bool search(uint8_t *addr) {
+  bool readRom(uint8_t *addr) {
     searches++;
     addr[0] = 0x28;
     return true;
   }
-  bool validAddress(uint8_t *) { return rom; }
-  bool readPowerSupply(uint8_t *) { return false; }
-  void select(uint8_t *addr) { assert(addr[0] == 0x28); }
-  void write(int cmd, bool powered) {
+  bool readPowerSupply() { return false; }
+  void write(int cmd, bool powered = false) {
+    if (cmd == 0xcc)
+      return;
     assert(cmd == 0x44 && !powered);
     starts++;
   }
   void depower() {}
-  bool readScratchPad(uint8_t *, uint8_t *data) {
+  bool readScratchPad(uint8_t *data) {
     data[0] = uint8_t(raw);
     data[1] = uint8_t(uint16_t(raw) >> 8);
     data[4] = 0x7f;
@@ -55,6 +54,8 @@ struct FakeBus {
     return present;
   }
   int crc8(uint8_t *, int len) {
+    if (len == 7)
+      return rom ? 0 : 1;
     assert(len == 8);
     return crc ? 42 : 0;
   }
@@ -64,7 +65,7 @@ void testRoom() {
   Reading value;
   FakeBus b;
   bool high = false;
-  auto tick = [&](uint32_t t) { r.tick(t, value, b, b, [&]() { return high; }); };
+  auto tick = [&](uint32_t t) { r.tick(t, value, b, [&]() { return high; }); };
   tick(0);
   assert(r.state == RoomProbe::LineLow && !value.valid);
   high = true;
@@ -117,6 +118,13 @@ int main() {
   assert(!control::number("256", 255, n) && !control::number("3x", 10, n));
   uint32_t c;
   assert(control::color("#00aAFF", c) && c == 0x00aaff && !control::color("gg0000", c));
+  auto india = [](uint32_t) { return 330; };
+  assert(wallToUtc(epoch, india) == epoch - 19800 && !wallToUtc(1, india));
+  auto spring = [](uint32_t t) { return t < epoch ? 60 : 120; };
+  auto autumn = [](uint32_t t) { return t < epoch ? 120 : 60; };
+  assert(!wallToUtc(epoch + 5400, spring));
+  assert(wallToUtc(epoch + 5400, autumn) == epoch - 1800);
+  assert(wallToUtc(epoch + 7200, spring) == epoch);
   Settings s;
   for (uint32_t t = epoch; t < epoch + 512; t++)
     assert(validTime(t));
@@ -126,6 +134,11 @@ int main() {
   assert(value.age(0) == 1 && value.fresh(0, 2));
   value.expire(1000, 2);
   assert(!value.valid);
+  Weather location;
+  assert(!readBody(
+      location,
+      R"({"devices":[{"id":1,"distance":2,"lat":12.5,"lng":17.5,"sensors":[]},{"id":2,"distance":1,"lon":23.5,"sensors":[]}]})"));
+  assert(location.list[0].lon == 17.5f && location.list[1].lon == 23.5f);
   Weather w;
   string body =
       "{\"devices\":[" + station(1, 2, 1) + "," + station(2, -6, 9) + "," + station(3, -1, 5) + "]}";

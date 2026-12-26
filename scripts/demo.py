@@ -23,10 +23,10 @@ places=[dict(id=101+i,name=name,km=km,lat=lat,lon=lon,values=[dict(v=v,age=a) fo
 status=dict(ip='192.0.2.130',network='online',rssi=-54,heap=28760,block=20160,uptime=358003,
             epoch=1798267015,utc=240,sync=1798266100,chip=123456,cpu=160,sketch=553000,flashId=0x1440EF,flash=1048576,otaSpace=475136,peak=2584,
             late=0,active=0,screen=0,probe=True,probeState=2,probeErrors=0,parasite=False,broker=True,reason=0,invalid=0,subErrors=0,http=200,
-            api=0,duration=484,bytes=3983,pollPeak=2530,pollLate=0,pollAge=49,goodAge=49,stations=len(places),
+            api=0,duration=484,headerMs=472,bodyMs=12,bytes=3983,pollPeak=2530,pollLate=0,pollAge=49,goodAge=49,stations=len(places),
             values=[dict(v=-8.4,age=110,station=102),dict(v=91.1,age=81,station=101),
             dict(v=770.4,age=81,station=101),dict(v=23.1,age=4),dict(v=632,age=15),dict(v=96,age=32),{},{}])
-body=json.dumps(dict(devices=[dict(id=v['id'], name=v['name'], lat=v['lat'], lon=v['lon'], distance=v['km'],
+body=json.dumps(dict(devices=[dict(id=v['id'], name=v['name'], lat=v['lat'], lng=v['lon'], distance=v['km'],
     sensors=[dict(type=j+1, value=x['v'], time=status['epoch']-x['age']) for j,x in enumerate(v['values'])])
     for v in places]),ensure_ascii=False,indent=2)
 status['bytes']=len(body.encode())
@@ -34,14 +34,37 @@ response='HTTP 200\\r\\nContent-Type: application/json\\r\\nContent-Length: '+st
 fixture=json.dumps(dict(settings=cfg,status=status,stations=places),ensure_ascii=False)
 mock="""<script>
 const demo="""+fixture+""";
-const began=Date.now();
+let began=Date.now(), initialEpoch=demo.status.epoch;
+demo.status.timeSource='ntp';
+if(location.hash==='#ap'){
+ Object.assign(demo.settings,{ssid:'',hasPass:false,hasAdmin:false});
+ Object.assign(demo.status,{network:'ap',ip:'192.168.4.1',sync:0,timeSource:'waiting'});
+ initialEpoch=0;
+}
+function demoOffset(zone,utc,epoch){
+ if(zone<14)return zone===0?utc:zone===1?0:zone*60;
+ const city=['Europe/London','Europe/Berlin','America/New_York','America/Chicago','America/Denver','America/Los_Angeles'][zone-14];
+ const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:city,year:'numeric',month:'2-digit',
+ day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(epoch*1000)).map(x=>[x.type,+x.value]));
+ return (Date.UTC(parts.year,parts.month-1,parts.day,parts.hour,parts.minute,parts.second)/1000-epoch)/60;
+}
 const rawDemo=URL.createObjectURL(new Blob(["""+json.dumps(response)+"""],{type:'text/plain;charset=utf-8'}));
 document.addEventListener('click',e=>{if(e.target.id==='raw')e.target.href=rawDemo},true);
 window.fetch=async (url,options)=>{
  const key=url.split('/').pop();
  if(options?.body){
   const payload=JSON.parse(options.body);
-  if(key==='settings'){
+  if(key==='time'){
+   const {zone,utc,local}=payload;
+   let t=payload.epoch;
+   if(local){
+    t=[-86400,86400].map(d=>local-demoOffset(zone,utc,local+d)*60).find(v=>v+demoOffset(zone,utc,v)*60===local);
+    if(!t)return new Response('',{status:422});
+   }
+   Object.assign(demo.settings,{zone,utc});
+   Object.assign(demo.status,{timeSource:local?'manual':'browser',sync:0});
+   began=Date.now();initialEpoch=t;
+  } else if(key==='settings'){
    demo.settings=payload;
    for (const secret of ['admin','key','password','pass','ota']) demo.settings[secret]='';
   } else if(key==='light'){
@@ -53,8 +76,8 @@ window.fetch=async (url,options)=>{
  if(key==='status'){
   const s=demo.status,c=demo.settings;
   s.active=c.active;
-  s.epoch=1798267015+Math.floor((Date.now()-began)/1000);
-  s.utc=c.zone===0?c.utc:c.zone===1?0:c.zone<14?c.zone*60:[0,60,-300,-360,-420,-480][c.zone-14];
+  s.epoch=initialEpoch?initialEpoch+Math.floor((Date.now()-began)/1000):0;\n  s.zone=c.zone;
+  s.utc=demoOffset(c.zone,c.utc,s.epoch);
   for(let i=0;i<3;i++){
    if(i===0&&!c.pin[0]&&c.temperatureMode>=2) {
     const readings=demo.stations.map(s=>s.values[0]).sort((a,b)=>a.v-b.v);

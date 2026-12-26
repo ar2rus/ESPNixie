@@ -444,6 +444,22 @@
         padding: 15px 0;
         z-index: 3;
       }
+      .timeRow {
+        margin: 16px 0 0;
+        flex-wrap: wrap;
+      }
+      .timeRow input {
+        color-scheme: dark;
+        flex: auto;
+      }
+      #fromPhone {
+        color: var(--accent);
+      }
+      @media (max-width: 600px) {
+        .timeRow > * {
+          width: 100%;
+        }
+      }
       #steps {
         margin: 18px 0 0;
       }
@@ -694,6 +710,7 @@
     <main>
       <nav id="nav" aria-label="Разделы"></nav>
       <div id="notice"></div>
+      <form id="manualClock"></form>
       <form id="view"><p>Загружаем настройки…</p></form>
     </main>
     <footer><span>ESPNixie · ESP8266</span><span id="saveState"></span></footer>
@@ -775,6 +792,8 @@
               }
             : { cache: 'no-store' },
         );
+        if (r.status === 422)
+          throw Error('Проверьте дату и время. При переходе на летнее время некоторые часы пропускаются.');
         if (!r.ok)
           throw Error(
             r.status === 400
@@ -886,7 +905,17 @@
           '<div class="top" style="margin-top:26px"><h2>Показания</h2><small id="current"></small></div><div class="metrics" id="values"></div><div class="grid" id="details"></div>'
         );
       }
+      function timeLabel() {
+        return { manual: 'Вручную', browser: 'С устройства', ntp: 'NTP' }[state.timeSource] || 'Ожидание NTP';
+      }
+      function wallText() {
+        return new Date((state.epoch + state.utc * 60) * 1000 + Date.now() - seen).toISOString().slice(0, 19);
+      }
       function clockFace() {
+        if (state && $('timeNow'))
+          $('timeNow').textContent = state.epoch
+            ? wallText().slice(11) + ' · ' + timeLabel()
+            : 'Время не задано';
         if (!state || !$('zoneLabel')) return;
         const t = state.epoch
           ? new Date((state.epoch + state.utc * 60) * 1000 + Date.now() - seen)
@@ -1311,6 +1340,32 @@
             .join('')
         );
       }
+      async function setLocalTime(manual) {
+        if (working || !$('utc').reportValidity()) return;
+        const box = $('wall');
+        if (manual && !box.reportValidity()) return;
+        const data = { zone: +$('zone').value, utc: +$('utc').value };
+        if (manual) data.local = Math.floor(box.valueAsNumber / 1000);
+        else data.epoch = Math.floor(Date.now() / 1000);
+        working = true;
+        try {
+          await api('time', data);
+          Object.assign(cfg, { zone: data.zone, utc: data.utc });
+          state = await api('status');
+          seen = Date.now();
+          update();
+          clockFace();
+          message('Время установлено · ' + offset(state.utc));
+        } catch (e) {
+          message(e.message);
+        } finally {
+          working = false;
+        }
+      }
+      $('manualClock').onsubmit = (e) => {
+        e.preventDefault();
+        setLocalTime(true);
+      };
       function network() {
         return (
           '<section><h2>Часовой пояс и синхронизация</h2><div class="fields"><label>Часовой пояс' +
@@ -1318,7 +1373,14 @@
           '</label>' +
           num('utc', 'Свой сдвиг UTC, мин', cfg.utc, -720, 840) +
           field('ntp', 'Сервер NTP', cfg.ntp, 'text', 'required maxlength="64"') +
-          '</div><p class="hint">Для европейских и американских городов переход на летнее время автоматический. Резервный сервер — time.nist.gov.</p></section>' +
+          '</div><p class="hint">Для европейских и американских городов переход на летнее время автоматический. Резервные серверы — time.google.com и time.cloudflare.com.</p></section>' +
+          `<section>
+          <div class="top"><h2>Время без интернета</h2><output id="timeNow"></output></div>
+          <p class="hint">Эти кнопки применяют время и выбранный выше часовой пояс. Настраивать Wi-Fi для этого не нужно. Когда NTP ответит, время уточнится автоматически.</p>
+          <div class="row timeRow"><button type="button" id="fromPhone">Взять время с устройства</button>
+          <input type="datetime-local" form="manualClock" required id="wall" aria-label="Дата и время в выбранном часовом поясе" min="2021-01-01T00:00" max="2099-12-31T23:59:59" step="1" value="${state.epoch ? wallText() : ''}">
+          <button type="button" id="setWall">Установить вручную</button></div>
+          <p class="hint">Для ручного ввода укажите местные дату и время. После перезапуска без NTP их потребуется задать снова.</p></section>` +
           '<section><div class="top"><h2>Wi-Fi</h2>' +
           field('dhcp', 'DHCP', cfg.dhcp, 'checkbox') +
           '</div><div class="fields">' +
@@ -1334,7 +1396,9 @@
           '<section><h2>Доступ</h2><div class="fields">' +
           secret('admin', 'Пароль пользователя admin', cfg.hasAdmin, 8, 48) +
           secret('ota', 'Пароль ArduinoOTA', cfg.hasOta, 8, 48) +
-          '</div><p class="hint">Пароль от 8 символов. На первом запуске задайте пароль admin. OTA без пароля отключена. Для HTTP используйте доверенную сеть.</p></section>'
+          '</div><p class="hint">Пароль от 8 символов. На первом запуске задайте пароль admin. OTA без пароля отключена. Для HTTP используйте доверенную сеть.</p></section>' +
+          `<section><h2>Перенос настроек</h2><p class="hint">Файл .local.json может содержать пароли. Используйте свой файл в доверенной сети. При восстановлении текущие настройки заменятся.</p>
+          <div class="row timeRow"><input type="file" id="importFile" accept=".json" form="manualClock" aria-label="Файл настроек"><button type="button" id="restore">Восстановить из файла</button></div></section>`
         );
       }
       function conditions() {
@@ -1434,6 +1498,7 @@
           ['Последний успех', age(s.goodAge)],
           ['Последний запрос', age(s.pollAge)],
           ['Время запроса', s.duration + ' мс'],
+          ['До заголовков / чтение', (s.headerMs ?? 0) + ' / ' + (s.bodyMs ?? 0) + ' мс'],
           ['Данные JSON', s.bytes + ' Б'],
           ['HTTP / API', s.http + ' / ' + s.api],
         ];
@@ -1500,7 +1565,7 @@
             ]) +
             diag('Часы', [
               ['Сигнал Wi-Fi', s.network === 'online' ? s.rssi + ' дБм' : '—'],
-              ['Синхронизация NTP', s.sync ? age(s.epoch - s.sync) : 'Ожидание'],
+              ['Источник времени', s.sync ? 'NTP · ' + age(s.epoch - s.sync) : timeLabel()],
               ['Без перезагрузки', age(s.uptime)],
             ]);
         } else if (page === 2) {
@@ -1604,7 +1669,7 @@
           lighting();
           return;
         }
-        if (e.target.id === 'edit') return;
+        if (['edit', 'wall', 'importFile'].includes(e.target.id)) return;
         if (page === 1) {
           if (e.target.id === 'newSource') {
             resetNewFeed();
@@ -1642,6 +1707,14 @@
       $('view').onclick = (e) => {
         const b = e.target.closest('button');
         if (!b) return;
+        if (b.id === 'restore') {
+          restoreLocal();
+          return;
+        }
+        if (b.id === 'fromPhone' || b.id === 'setWall') {
+          setLocalTime(b.id === 'setWall');
+          return;
+        }
         if (b.id === 'addStep' || b.dataset.move != null) editStep(b);
         if (b.id === 'toggleMap') {
           $('osm').hidden = !$('osm').hidden;
@@ -1670,7 +1743,40 @@
           message('Сначала добавьте канал и экран или выберите другой источник.');
           return;
         }
-        const candidate = getSettings();
+        await saveCandidate(getSettings());
+      };
+      async function restoreLocal() {
+        if (working) return;
+        const f = $('importFile').files[0];
+        if (!f || f.size > 12288 || !f.name.endsWith('.local.json')) {
+          message('Выберите файл .local.json до 12 КиБ.');
+          return;
+        }
+        try {
+          const values = JSON.parse(await f.text());
+          if (
+            values.format !== 'ESPNixie/2' ||
+            !values.settings?.ssid ||
+            !Array.isArray(values.settings.modes)
+          )
+            throw Error();
+          const c = values.settings;
+          if (!c.base) c.base = cfg.base;
+          if (new TextEncoder().encode(JSON.stringify(c)).length > 6144) throw Error();
+          if (
+            !confirm(
+              'Заменить настройки часов из файла? Адрес после перезапуска — ' +
+                (c.dhcp ? 'по DHCP' : c.ip) +
+                '. Сохраните пароль admin из файла.',
+            )
+          )
+            return;
+          await saveCandidate(c);
+        } catch {
+          message('Не удалось прочитать файл настроек ESPNixie.');
+        }
+      }
+      async function saveCandidate(candidate) {
         working = true;
         const btn = document.querySelector('.primary');
         btn.disabled = true;
@@ -1696,7 +1802,7 @@
           working = false;
           btn.disabled = false;
         }
-      };
+      }
       async function refresh() {
         if (document.hidden || working) return;
         try {
@@ -1714,9 +1820,12 @@
           state = await api('status');
           seen = Date.now();
           edit = cfg.active;
-          if (state.network === 'ap')
+          if (state.recovery)
             $('notice').innerHTML =
-              '<div class="notice">Укажите свою сеть Wi-Fi и пароль администратора. Часы перезапустятся после сохранения.</div>';
+              '<div class="notice">Режим восстановления. Опрос датчиков и лампы остановлены. Доступны настройки и OTA.</div>';
+          else if (state.network === 'ap')
+            $('notice').innerHTML =
+              '<div class="notice">Точка доступа · Можно установить время без сети или заполнить параметры Wi-Fi и сохранить их с перезапуском.</div>';
           render(state.network === 'ap' ? 4 : 0);
           setInterval(refresh, 5000);
           setInterval(clockFace, 250);

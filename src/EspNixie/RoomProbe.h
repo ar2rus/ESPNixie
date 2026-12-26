@@ -1,8 +1,7 @@
 #pragma once
 #include "Data.h"
 
-// Discovery never depends on DallasTemperature's boot-time device count.
-// Once found, address the same DS18B20 until an error requires rediscovery.
+// Validate the single DS18B20 on discovery and after any failed conversion.
 struct RoomProbe {
   static constexpr uint8_t pin = 16;
   enum State : uint8_t {
@@ -31,15 +30,14 @@ struct RoomProbe {
     ++errors;
     out.valid = false;
   }
-  template <class Wire, class Sensor, class Idle>
-  void tick(uint32_t now, Reading &out, Wire &wire, Sensor &sensor, Idle idleHigh) {
+  template <class Wire, class Idle> void tick(uint32_t now, Reading &out, Wire &wire, Idle idleHigh) {
     if (state == Converting) {
       if (!due(now, since, 800))
         return;
       since = now;
       wire.depower();
       uint8_t data[9]{};
-      if (!sensor.readScratchPad(address, data))
+      if (!wire.readScratchPad(data))
         return fail(ReadError, out);
       uint8_t any = 0;
       for (uint8_t v : data)
@@ -71,19 +69,18 @@ struct RoomProbe {
         return fail(LineLow, out);
       if (!wire.reset())
         return fail(NoPresence, out);
-      wire.reset_search();
-      if (!wire.search(address))
+      if (!wire.readRom(address))
         return fail(NoAddress, out);
-      if (!sensor.validAddress(address))
+      if (wire.crc8(address, 7) != address[7])
         return fail(RomCrc, out);
       if (address[0] != 0x28)
         return fail(Family, out);
-      parasite = sensor.readPowerSupply(address);
+      parasite = wire.readPowerSupply();
       known = true;
     }
     if (!wire.reset())
       return fail(NoPresence, out);
-    wire.select(address);
+    wire.write(0xcc);
     wire.write(0x44, parasite); // Convert T, hold high only for parasite power.
     state = Converting;
   }

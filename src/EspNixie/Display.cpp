@@ -4,7 +4,7 @@
 
 namespace tubes {
 constexpr uint32_t latch = 1u << 15, periodUs = 2500, cyclesUs = F_CPU / 1000000;
-constexpr uint8_t horizon = 12;
+constexpr uint8_t horizon = 32;
 struct Program {
   Frame frame[horizon];
   uint32_t next;

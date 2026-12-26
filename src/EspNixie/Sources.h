@@ -18,3 +18,5 @@ void publishChanges();
 extern ResponsePreview preview;
 extern char responseHeaders[256];
 void clearResponse();
+void lineStatus(JsonDocument &d);
+extern uint32_t headerMs, bodyMs;

@@ -19,4 +19,3 @@ install_lib Adafruit_NeoPixel adafruit/Adafruit_NeoPixel 1.15.5 d514fc3beae85dd4
 install_lib ESPAsyncTCP ESP32Async/ESPAsyncTCP v2.0.0 6aa552d9910515be08af4bda70a29714ddca3025
 install_lib AsyncMqttClient marvinroger/async-mqtt-client v0.9.0 e9b3966cc181cc153affa5731a45c99c12d92f38
 install_lib OneWire PaulStoffregen/OneWire v2.3.8 72249e22ef9092b0750e303d266199965a89e500
-install_lib DallasTemperature milesburton/Arduino-Temperature-Control-Library v4.0.5 b548703ee8587482e3bb872454c616a3b0c27b1f

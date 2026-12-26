@@ -29,7 +29,8 @@ const assert = require('node:assert/strict');
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           'overflow ' + width + ' ' + i,
         );
-        if (i <= 2) await page.screenshot({ path: 'build/ui-' + width + '-' + i + '.png', fullPage: true });
+        if (i <= 2 || i === 4)
+          await page.screenshot({ path: 'build/ui-' + width + '-' + i + '.png', fullPage: true });
       }
       await page.locator('[data-tab="0"]').click();
       await page.locator('#light').click();
@@ -122,6 +123,44 @@ const assert = require('node:assert/strict');
       await page.click('button.primary');
       await page.waitForFunction(() => demo.settings.modes[1].steps.length === 0);
       assert.equal(await page.evaluate(() => demo.settings.feeds[2].topic), 'outside/wind');
+      await page.goto(pathToFileURL(path.resolve('build/ESPNixie-demo.html')).href + '?offline#ap');
+      await page.waitForSelector('#fromPhone');
+      assert.equal(await page.inputValue('#ssid'), '');
+      assert.equal(await page.inputValue('#admin'), '');
+      await page.click('#fromPhone');
+      await page.waitForFunction(() => !working && demo.status.timeSource === 'browser');
+      assert(await page.evaluate(() => Math.abs(Date.now() / 1000 - demo.status.epoch) < 3));
+      await page.selectOption('#zone', '15');
+      await page.fill('#wall', '2026-03-29T02:30');
+      await page.click('#setWall');
+      await page.waitForFunction(() => document.querySelector('#msg').textContent.includes('летнее время'));
+      assert.equal(await page.evaluate(() => demo.status.timeSource), 'browser');
+      await page.fill('#wall', '2026-06-08T10:20:30');
+      await page.click('#setWall');
+      await page.waitForFunction(() => !working && demo.status.timeSource === 'manual');
+      assert.equal(await page.evaluate(() => demo.status.utc), 120);
+      assert(
+        Math.abs((await page.evaluate(() => demo.status.epoch)) - Date.parse('2026-06-08T08:20:30Z') / 1000) <
+          2,
+      );
+      assert.equal(await page.evaluate(() => demo.settings.ssid), '');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const imported = await page.evaluate(() => ({
+        ...demo.settings,
+        ssid: 'fixture',
+        base: '',
+        admin: 'sample-admin',
+        key: 'fake-key',
+      }));
+      await page.setInputFiles('#importFile', {
+        name: 'sample.local.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify({ format: 'ESPNixie/2', settings: imported })),
+      });
+      page.once('dialog', (d) => d.accept());
+      await page.click('#restore');
+      await page.waitForFunction(() => !working && demo.settings.ssid === 'fixture');
+      assert.equal(await page.evaluate(() => demo.settings.base), 'home/espnixie-demo');
       assert.deepEqual(errors, []);
       console.log(width, 'px OK');
     }

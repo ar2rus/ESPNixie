@@ -30,8 +30,25 @@ enum Network { Joining, Online, Portal };
 Network net = Joining;
 uint32_t networkSince, apCode, saveAt;
 char apName[24];
-bool restartPending, otaRunning;
+bool restartPending, otaRunning, recovery, pendingBoot;
+// Keep the eboot command area (RTC words 0..31) untouched.
+constexpr uint32_t bootWord = 96, bootMagic = 0x45534b00;
+void markBoot() {
+  uint32_t previous = 0;
+  ESP.rtcUserMemoryRead(bootWord, &previous, sizeof previous);
+  if ((previous & 0xffffff00) != bootMagic)
+    previous = bootMagic;
+  recovery = previous >= bootMagic + 2 && *config.ssid && *config.ota;
+  uint32_t marker = recovery ? 0 : previous + 1;
+  pendingBoot = !recovery && ESP.rtcUserMemoryWrite(bootWord, &marker, sizeof marker);
+}
+void readyBoot() {
+  uint32_t zero = 0;
+  if (pendingBoot && ESP.rtcUserMemoryWrite(bootWord, &zero, sizeof zero))
+    pendingBoot = false;
+}
 uint32_t lastSync, dirtyAt;
+const char *timeSource = "waiting";
 bool dirty, saveFailed;
 void changed() {
   publishChanges();
@@ -77,11 +94,12 @@ uint32_t localEpoch() {
 }
 
 uint32_t checksum(const Settings &s) { return crc32(&s, offsetof(Settings, checksum)); }
-void loadSettings() {
-  EEPROM.begin(sizeof config);
-  restoreSettings(config, EEPROM.getConstDataPtr(), sizeof config,
-                  [](const uint8_t *data, size_t n) { return crc32(data, n); });
-  EEPROM.end();
+bool loadSector(EEPROMClass &storage) {
+  storage.begin(sizeof config);
+  bool ok = restoreSettings(config, storage.getConstDataPtr(), sizeof config,
+                            [](const uint8_t *data, size_t n) { return crc32(data, n); });
+  storage.end();
+  return ok;
 }
 bool persist(Settings &s) {
   s.checksum = checksum(s);
@@ -145,7 +163,7 @@ void networkTick() {
   } else if (net == Joining) {
     if (WiFi.status() == WL_CONNECTED) {
       net = Online;
-      configTime(zoneRule(), config.ntp, "time.nist.gov");
+      configTime(zoneRule(), config.ntp, "time.google.com", "time.cloudflare.com");
       if (*config.ota) {
         ArduinoOTA.begin();
         otaRunning = true;
@@ -219,7 +237,8 @@ void render() {
     return;
   last = now;
   const auto &p = config.modes[config.active];
-  if (net == Portal && (!validTime(time(nullptr)) || (now - networkSince) % 30000 < 6000)) {
+  if (net == Portal &&
+      (!validTime(time(nullptr)) || (!WiFi.softAPgetStationNum() && (now - networkSince) % 30000 < 6000))) {
     tubes::show(tubes::digits(apCode, 6));
     backlight(p, false, false, now);
     return;
@@ -278,6 +297,7 @@ void json(JsonDocument &doc) {
 void status() {
   uint32_t now = millis();
   JsonDocument d;
+  d["recovery"] = recovery;
   d["network"] = net == Portal ? "ap" : net == Online ? "online" : "joining";
   d["ip"] = (net == Portal ? WiFi.softAPIP() : WiFi.localIP()).toString();
   d["rssi"] = WiFi.RSSI();
@@ -287,6 +307,7 @@ void status() {
   d["epoch"] = validTime(time(nullptr)) ? time(nullptr) : 0;
   d["utc"] = offsetMinutes(time(nullptr));
   d["sync"] = lastSync;
+  d["timeSource"] = timeSource;
   d["flash"] = ESP.getFlashChipRealSize();
   d["flashId"] = ESP.getFlashChipId();
   d["chip"] = ESP.getChipId();
@@ -308,6 +329,7 @@ void status() {
   d["probe"] = readings[3].valid;
   d["probeState"] = int(room.state);
   d["probeErrors"] = room.errors;
+  lineStatus(d);
   if (room.known)
     d["parasite"] = room.parasite;
   d["broker"] = brokerConnected;
@@ -317,6 +339,8 @@ void status() {
   d["http"] = httpCode;
   d["api"] = apiCode;
   d["duration"] = pollDuration;
+  d["headerMs"] = headerMs;
+  d["bodyMs"] = bodyMs;
   d["bytes"] = pollBytes;
   d["pollPeak"] = pollGap;
   d["pollLate"] = pollLate;
@@ -513,6 +537,43 @@ void legacy(const String &uri) {
   }
   web.send(200);
 }
+void setClock() {
+  if (restartPending) {
+    web.send(409);
+    return;
+  }
+  JsonDocument d;
+  if (web.arg("plain").length() > 160 || deserializeJson(d, web.arg("plain")) || !d["zone"].is<uint8_t>() ||
+      d["zone"].as<int>() > 19 || !d["utc"].is<int16_t>() || d["utc"].as<int>() < -720 ||
+      d["utc"].as<int>() > 840 || d["epoch"].is<uint32_t>() == d["local"].is<uint32_t>()) {
+    web.send(400);
+    return;
+  }
+  const uint8_t beforeZone = config.zone;
+  const int16_t beforeUtc = config.utc;
+  config.zone = d["zone"];
+  config.utc = d["utc"];
+  setTZ(zoneRule());
+  const bool local = d["local"].is<uint32_t>();
+  const uint32_t epoch =
+      local ? wallToUtc(d["local"].as<uint32_t>(), offsetMinutes) : d["epoch"].as<uint32_t>();
+  timeval tv{time_t(epoch), 0};
+  if (!validTime(epoch) || epoch > 4102444799U || int64_t(tv.tv_sec) != epoch ||
+      settimeofday(&tv, nullptr) != 0) {
+    config.zone = beforeZone;
+    config.utc = beforeUtc;
+    setTZ(zoneRule());
+    web.send(422);
+    return;
+  }
+  timeSource = local ? "manual" : "browser";
+  lastSync = 0;
+  if (beforeZone != config.zone || beforeUtc != config.utc)
+    changed();
+  publishChanges();
+  web.send(200, "application/json", "{}");
+}
+
 void lastResponse() {
   String head;
   if (httpCode <= 0)
@@ -550,6 +611,10 @@ void handleWeb() {
   if (web.method() == HTTP_POST) {
     if (web.header("X-Nixie") != "1") {
       web.send(403);
+      return;
+    }
+    if (uri == "/api/time") {
+      setClock();
       return;
     }
     if (uri == "/api/control") {
@@ -762,24 +827,39 @@ void state(JsonDocument &d) {
 }
 } // namespace control
 void clockSetup() {
-  tubes::begin();
-  strip.begin();
-  strip.clear();
-  strip.show();
   WiFi.persistent(false);
-  loadSettings();
+  if (!loadSector(EEPROM) && ESP.getFlashChipRealSize() > 1048576) {
+    // Migration from the 1 MiB bridge. Only a matching layout and CRC can be imported.
+    EEPROMClass previous(0xfb);
+    if (loadSector(previous))
+      saveFailed = !persist(config);
+  }
+  markBoot();
+  if (!recovery) {
+    tubes::begin();
+    strip.begin();
+    strip.clear();
+    strip.show();
+  }
+  setTZ(zoneRule());
   if (!*config.base)
     snprintf(config.base, sizeof config.base, "home/espnixie-%06X", ESP.getChipId());
   settimeofday_cb([](bool fromSNTP) {
-    if (fromSNTP)
+    if (fromSNTP) {
       lastSync = time(nullptr);
+      timeSource = "ntp";
+    }
   });
   join();
-  sourcesBegin();
+  if (!recovery)
+    sourcesBegin();
   if (*config.ota) {
     ArduinoOTA.setHostname("esp-nixie");
     ArduinoOTA.setPassword(config.ota);
-    ArduinoOTA.onStart([]() { flushState(); });
+    ArduinoOTA.onStart([]() {
+      readyBoot();
+      flushState();
+    });
     ArduinoOTA.onProgress([](unsigned done, unsigned total) {
       if (total)
         tubes::show(tubes::digits(done * 100UL / total, 1));
@@ -793,15 +873,20 @@ void clockSetup() {
 void clockLoop() {
   if (dirty && !restartPending && due(millis(), dirtyAt, saveFailed ? 30000 : 2000))
     flushState();
-  if (restartPending && due(millis(), saveAt, 1500))
+  if (restartPending && due(millis(), saveAt, 1500)) {
+    readyBoot();
     ESP.restart();
+  }
   networkTick();
-  render();
+  if (!recovery)
+    render();
   web.handleClient();
   if (otaRunning && !restartPending)
     ArduinoOTA.handle();
-  if (!restartPending)
+  if (!restartPending && !recovery)
     sourcesTick(net == Online);
+  if (pendingBoot && millis() > 90000)
+    readyBoot();
   static uint32_t sampled;
   if (readings[2].valid && validTime(time(nullptr)) && due(millis(), sampled, 300000)) {
     sampled = millis();

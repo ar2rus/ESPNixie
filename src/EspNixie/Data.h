@@ -6,6 +6,20 @@
 inline bool validTime(int64_t epoch) { return epoch >= 1609459200; }
 inline bool due(uint32_t now, uint32_t start, uint32_t interval) { return now - start >= interval; }
 
+// "wall" is a calendar reading encoded as if it were UTC. Try the offsets
+// on both sides of a DST transition. Reject gaps and prefer the earlier fold.
+template <class Offset> uint32_t wallToUtc(uint32_t wall, Offset offset) {
+  if (!validTime(wall) || wall > 4102444799U)
+    return 0;
+  for (int side : {-86400, 86400}) {
+    int delta = offset(wall + side);
+    int64_t epoch = int64_t(wall) - delta * 60;
+    if (validTime(epoch) && epoch <= 4102444799LL && offset(uint32_t(epoch)) == delta)
+      return uint32_t(epoch);
+  }
+  return 0;
+}
+
 struct Reading {
   float value = 0;
   uint32_t received = 0, lag = 0;
@@ -223,7 +237,7 @@ struct Weather {
     if (!st.id || !jsonNumber(obj["distance"], st.distance) || st.distance < 0)
       return true;
     st.lat = obj["lat"] | NAN;
-    st.lon = obj["lon"] | NAN;
+    st.lon = obj["lng"] | (obj["lon"] | NAN);
     const char *name = obj["name"] | "";
     size_t n = strlen(name);
     if (n >= sizeof(st.name)) {
