@@ -129,6 +129,15 @@ const assert = require('node:assert/strict');
       await page.locator('button.primary').click();
       await page.waitForFunction(() => demo.settings.pin[0] === 103, null, { timeout: 3000 });
       await page.locator('[data-tab="4"]').click();
+      const beforeSsid = await page.inputValue('#ssid');
+      await page.fill('#compareSsid', 'Test & <b>WiFi</b>');
+      await page.click('#measureWifi');
+      await page.waitForFunction(() =>
+        document.querySelector('#signalResult').textContent.includes('14 дБ слабее'),
+      );
+      assert.equal(await page.locator('#signalResult b').count(), 0);
+      assert.equal(await page.evaluate(() => dirty), false);
+      assert.equal(await page.inputValue('#ssid'), beforeSsid);
       assert(await page.isDisabled('#admin'));
       await page.click('#adminEnabled');
       assert(!(await page.isDisabled('#admin')));
@@ -194,6 +203,7 @@ const assert = require('node:assert/strict');
       await page.waitForSelector('#fromPhone');
       assert.equal(await page.inputValue('#ssid'), '');
       assert.equal(await page.inputValue('#admin'), '');
+      assert(await page.isDisabled('#compareSsid'));
       await page.click('#fromPhone');
       await page.waitForFunction(() => !working && demo.status.timeSource === 'browser');
       assert(await page.evaluate(() => Math.abs(Date.now() / 1000 - demo.status.epoch) < 3));

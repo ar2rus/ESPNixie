@@ -10,6 +10,10 @@
 #include <TZ.h>
 #include "Clock.h"
 #include "WebTransfer.h"
+#include "Signal.h"
+extern "C" {
+#include <user_interface.h>
+}
 #include "Control.h"
 #include "Sources.h"
 #include "HistoryObservation.h"
@@ -361,9 +365,11 @@ void status() {
   uint32_t now = millis();
   JsonDocument d;
   d["recovery"] = recovery;
+  d["resetReason"] = ESP.getResetReason();
   d["network"] = net == Portal ? "ap" : net == Online ? "online" : "joining";
   d["ip"] = (net == Portal ? WiFi.softAPIP() : WiFi.localIP()).toString();
   d["rssi"] = WiFi.RSSI();
+  d["channel"] = WiFi.channel();
   d["uiTransfers"] = uiTransfers;
   d["uiCached"] = uiCached;
   d["uiMs"] = lastUiMs;
@@ -668,6 +674,115 @@ void lastResponse() {
              }
            });
 }
+// Do not change association, station settings or the EEPROM. In the SDK
+// callback use only fixed storage and discard unrelated beacons immediately.
+struct SignalCheck {
+  enum Stage { Idle, Queued, Measuring, Done, Failed };
+  volatile Stage stage = Idle;
+  char requested[33]{};
+  uint8_t associated[6]{};
+  uint32_t started = 0, id = 0;
+  int connectedDbm = 0;
+  uint8_t connectedChannel = 0;
+  bool beacon = false;
+  SignalMatch match;
+  bool busy() const { return stage == Queued || stage == Measuring; }
+} signalCheck;
+
+void signalDone(void *result, STATUS status) {
+  auto &s = signalCheck;
+  if (s.stage != SignalCheck::Measuring)
+    return;
+  if (status != OK) {
+    s.stage = SignalCheck::Failed;
+    return;
+  }
+  for (auto *ap = static_cast<bss_info *>(result); ap; ap = STAILQ_NEXT(ap, next)) {
+    if (!memcmp(ap->bssid, s.associated, 6) && ap->rssi < 0 && ap->rssi > -127) {
+      s.connectedDbm = ap->rssi;
+      s.connectedChannel = ap->channel;
+      s.beacon = true;
+    }
+    s.match.consider(s.requested, ap->ssid, ap->ssid_len, ap->rssi, ap->channel);
+  }
+  s.stage = SignalCheck::Done;
+}
+
+void signalTick() {
+  auto &s = signalCheck;
+  if (s.stage != SignalCheck::Queued || !due(millis(), s.started, 250))
+    return;
+  if (net != Online || WiFi.status() != WL_CONNECTED || restartPending || recovery) {
+    s.stage = SignalCheck::Failed;
+    return;
+  }
+  memcpy(s.associated, WiFi.BSSID(), 6);
+  s.connectedChannel = WiFi.channel();
+  s.connectedDbm = WiFi.RSSI();
+  scan_config options{};
+  options.scan_type = WIFI_SCAN_TYPE_PASSIVE;
+  options.scan_time.passive = 160;
+  s.stage = SignalCheck::Measuring;
+  if (!wifi_station_scan(&options, signalDone))
+    s.stage = SignalCheck::Failed;
+}
+
+void signalReport() {
+  const auto &s = signalCheck;
+  JsonDocument d;
+  d["id"] = s.id;
+  d["state"] = s.stage == SignalCheck::Idle   ? "idle"
+               : s.busy()                     ? (due(millis(), s.started, 15000) ? "timeout" : "running")
+               : s.stage == SignalCheck::Done ? "done"
+                                              : "failed";
+  if (s.stage == SignalCheck::Done) {
+    d["age"] = (millis() - s.started) / 1000;
+    d["current"] = config.ssid;
+    d["rssi"] = s.connectedDbm;
+    d["channel"] = s.connectedChannel;
+    d["beacon"] = s.beacon;
+    d["found"] = s.match.channel != 0;
+    if (s.match.channel) {
+      d["ssid"] = s.match.name;
+      d["targetRssi"] = s.match.dbm;
+      d["targetChannel"] = s.match.channel;
+    }
+  }
+  json(d);
+}
+
+void measureSignal() {
+  auto &s = signalCheck;
+  if (restartPending || recovery || net != Online || WiFi.status() != WL_CONNECTED ||
+      ESP.getFreeHeap() < 17000) {
+    web.send(503);
+    return;
+  }
+  if (s.busy() || (s.id && !due(millis(), s.started, 10000))) {
+    web.send(429);
+    return;
+  }
+  JsonDocument d;
+  if (web.arg("plain").length() > 224 || deserializeJson(d, web.arg("plain")) ||
+      !d["ssid"].is<const char *>()) {
+    web.send(400);
+    return;
+  }
+  JsonString name = d["ssid"].as<JsonString>();
+  if (!SignalMatch::valid(name.c_str(), name.size())) {
+    web.send(400);
+    return;
+  }
+  memcpy(s.requested, name.c_str(), name.size() + 1);
+  s.match = SignalMatch{};
+  s.beacon = false;
+  ++s.id;
+  s.started = millis();
+  s.stage = SignalCheck::Queued;
+  deferWeather();
+  signalReport();
+}
+
 void handleWeb() {
   String uri = web.uri();
   const bool index = uri == "/" && web.method() == HTTP_GET;
@@ -687,6 +802,10 @@ void handleWeb() {
   if (web.method() == HTTP_POST) {
     if (web.header("X-Nixie") != "1") {
       web.send(403);
+      return;
+    }
+    if (uri == "/api/wifi/signal") {
+      measureSignal();
       return;
     }
     if (uri == "/api/time") {
@@ -738,6 +857,10 @@ void handleWeb() {
       lastUiMs = millis() - start;
     }
     deferWeather();
+    return;
+  }
+  if (uri == "/api/wifi/signal") {
+    signalReport();
     return;
   }
   if (uri == "/api/display") {
@@ -986,12 +1109,14 @@ void clockLoop() {
   if (!recovery)
     render();
   web.handleClient();
+  signalTick();
   if (otaRunning && !restartPending)
     ArduinoOTA.handle();
   if (loadingUi && due(millis(), uiActivity, 3500))
     loadingUi = false;
   if (!restartPending && !recovery)
-    sourcesTick(net == Online, !loadingUi);
+    sourcesTick(net == Online,
+                !loadingUi && (!signalCheck.busy() || due(millis(), signalCheck.started, 15000)));
   if (pendingBoot && millis() > 90000)
     readyBoot();
   static uint32_t sampled;

@@ -78,6 +78,14 @@ function display(){
 }
 window.fetch=async (url,options)=>{
  const key=url.split('/').pop();
+ if(key==='signal'){
+   if(options?.body){
+     const {ssid}=JSON.parse(options.body);
+     demo.signal={id:1,state:'done',current:demo.settings.ssid,rssi:-54,channel:1,found:true,ssid,targetRssi:-68,targetChannel:6};
+     return Response.json({id:1,state:'running'});
+   }
+   return Response.json(demo.signal);
+ }
  if(options?.body){
   const payload=JSON.parse(options.body);
   if(key==='control'){

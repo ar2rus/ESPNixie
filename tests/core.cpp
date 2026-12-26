@@ -4,6 +4,7 @@
 #include "RoomProbe.h"
 #include "Control.h"
 #include "WebTransfer.h"
+#include "Signal.h"
 #include "HistoryObservation.h"
 using namespace std;
 struct Buffer {
@@ -147,7 +148,32 @@ static void testHttpTransfer() {
   closed.closed = true;
   assert(!send(closed) && closed.elapsed == 0);
 }
+static void testSignalMatch() {
+  assert(!SignalMatch::valid("", 0) && !SignalMatch::valid("A\0B", 3) && !SignalMatch::valid("a", 33));
+  assert(SignalMatch::valid("Room", 4));
+  SignalMatch m;
+  auto see = [&](const char *name, int rssi, int channel) {
+    m.consider("Room", reinterpret_cast<const uint8_t *>(name), strlen(name), rssi, channel);
+  };
+  see("ROOM2", -30, 1);
+  see("Room", -127, 2);
+  see("Room", 0, 2);
+  assert(!m.channel);
+  see("ROOM", -79, 3);
+  see("room", -85, 4);
+  assert(m.dbm == -79 && m.channel == 3 && !strcmp(m.name, "ROOM"));
+  see("Room", -84, 6);
+  see("ROOM", -20, 7);
+  assert(m.exact && m.dbm == -84 && m.channel == 6);
+  see("Room", -68, 11);
+  assert(m.dbm == -68 && m.channel == 11 && !strcmp(m.name, "Room"));
+  const string full(32, 'z');
+  m = SignalMatch{};
+  m.consider(full.c_str(), reinterpret_cast<const uint8_t *>(full.data()), 32, -51, 1);
+  assert(m.name[32] == 0 && m.name == full);
+}
 int main() {
+  testSignalMatch();
   testHttpTransfer();
   testRoom();
 

@@ -835,6 +835,7 @@
       <nav id="nav" aria-label="Разделы"></nav>
       <div id="notice"></div>
       <form id="manualClock"></form>
+      <form id="signalForm"></form>
       <form id="view"><p>Загружаем настройки…</p></form>
     </main>
     <footer><span>ESPNixie · ESP8266</span><span id="saveState"></span></footer>
@@ -1747,6 +1748,61 @@
         e.preventDefault();
         setLocalTime(true);
       };
+      async function compareSignal() {
+        const button = $('measureWifi'),
+          result = $('signalResult'),
+          name = $('compareSsid').value;
+        if (!name || new TextEncoder().encode(name).length > 32) {
+          result.textContent = 'Укажите название сети до 32 байт.';
+          return;
+        }
+        button.disabled = true;
+        result.textContent = 'Часы измеряют сигнал…';
+        try {
+          const start = await api('wifi/signal', { ssid: name });
+          let sample = start;
+          for (let n = 0; n < 16 && sample.state === 'running'; n++) {
+            await new Promise((resolve) => setTimeout(resolve, 950));
+            if (!button.isConnected) return;
+            try {
+              sample = await api('wifi/signal');
+            } catch {
+              continue;
+            }
+            if (sample.id !== start.id) throw Error('Запущен другой замер.');
+          }
+          if (sample.state !== 'done') throw Error('Замер не завершён. Повторите позже.');
+          const reading = (r, c) => r + ' дБм · канал ' + c;
+          const rows = [[sample.current, reading(sample.rssi, sample.channel)]];
+          const delta = sample.targetRssi - sample.rssi;
+          rows.push(
+            sample.found
+              ? [sample.ssid, reading(sample.targetRssi, sample.targetChannel)]
+              : [name, 'Не видна на 2,4 ГГц'],
+          );
+          if (sample.found)
+            rows.push([
+              'Разница',
+              delta === 0
+                ? 'Одинаковый сигнал'
+                : Math.abs(delta) + ' дБ ' + (delta > 0 ? 'сильнее' : 'слабее'),
+            ]);
+          result.innerHTML = pairs(rows);
+        } catch (e) {
+          result.textContent =
+            e.status === 429
+              ? 'Между замерами нужно 10 секунд.'
+              : e.status === 503
+                ? 'Нужно подключение к Wi-Fi.'
+                : e.message;
+        } finally {
+          button.disabled = false;
+        }
+      }
+      $('signalForm').onsubmit = (e) => {
+        e.preventDefault();
+        if (page === 4 && !$('measureWifi').disabled) compareSignal();
+      };
       function network() {
         return (
           '<section><h2>Часовой пояс и синхронизация</h2><div class="fields"><label>Часовой пояс' +
@@ -1785,6 +1841,10 @@
           secret('admin', 'Пароль пользователя admin', cfg.hasAdmin, 8, 48) +
           secret('ota', 'Пароль ArduinoOTA', cfg.hasOta, 8, 48) +
           '</div><p class="hint">При выключенной защите любой в локальной сети может управлять часами и менять настройки. Логин — admin, пароль от 8 символов. У обновлений OTA отдельный пароль.</p></section>' +
+          `<section><div class="top"><h2>Сигнал Wi-Fi</h2><small id="liveWifi"></small></div>
+          <p class="hint">Сравните другую сеть 2,4 ГГц с текущей прямо с часов. Чем ближе значение к нулю, тем сильнее сигнал. Подключение и пароль останутся прежними.</p>
+          <div class="row timeRow"><input type="text" form="signalForm" id="compareSsid" aria-label="Сеть для сравнения" placeholder="Название второй сети" autocomplete="off" maxlength="32"><button id="measureWifi" form="signalForm" type="submit">Сравнить</button></div>
+          <div id="signalResult" aria-live="polite"></div></section>` +
           `<section><h2>Перенос настроек</h2><p class="hint">Файл .local.json может содержать пароли. Используйте свой файл в доверенной сети. При восстановлении текущие настройки заменятся.</p>
           <div class="row timeRow"><input type="file" id="importFile" accept=".json" form="manualClock" aria-label="Файл настроек"><button type="button" id="restore">Восстановить из файла</button></div></section>`
         );
@@ -1908,6 +1968,12 @@
           ['Задержки всего', s.late],
         ];
         const diag = (name, rows) => '<section><h2>' + name + '</h2>' + pairs(rows) + '</section>';
+        if (page === 4) {
+          const online = s.network === 'online' && !s.recovery;
+          $('liveWifi').textContent = online ? cfg.ssid + ' · ' + s.rssi + ' дБм' : 'Нужна сеть Wi-Fi';
+          $('compareSsid').disabled = !online;
+          $('measureWifi').hidden = !online;
+        }
         if (page === 0) {
           if (Date.now() > lightUntil && s.light != null) {
             const p = cfg.modes[s.active];
@@ -2010,6 +2076,7 @@
               ['Размер прошивки', s.sketch + ' Б'],
               ['Место для OTA', s.otaSpace + ' Б'],
               ['Время работы', age(s.uptime)],
+              ['Причина запуска', s.resetReason || '—'],
             ]) +
             diag('Датчики и сеть', [
               ['MQTT', mq],
@@ -2019,6 +2086,7 @@
               ['Питание датчика', s.parasite == null ? '—' : s.parasite ? 'Паразитное' : 'Внешнее'],
               ['Ошибки 1-Wire', s.probeErrors ?? 0],
               ['Wi-Fi', s.rssi + ' дБм'],
+              ['Канал Wi-Fi', s.channel || '—'],
               ['Передача страницы', s.uiMs == null ? '—' : s.uiMs + ' мс'],
               ['Загрузки / из кеша', (s.uiTransfers ?? 0) + ' / ' + (s.uiCached ?? 0)],
               ['Прервано передач', s.shortTransfers ?? 0],
@@ -2106,7 +2174,7 @@
           Object.assign(mapState, mapHome(), { zoom: 0 });
           showMap();
         }
-        if (['edit', 'wall', 'importFile'].includes(e.target.id)) return;
+        if (['edit', 'wall', 'importFile', 'compareSsid'].includes(e.target.id)) return;
         if (page === 1) {
           if (e.target.id === 'newSource') {
             resetNewFeed();
