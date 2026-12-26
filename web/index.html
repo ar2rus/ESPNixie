@@ -1,0 +1,1425 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ESPNixie · Управление</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --accent: #ffa65d;
+        --text: #f4efe9;
+        --muted: #a19f9e;
+        --line: #39393a;
+        --card: #212122;
+        --green: #80d2ac;
+        --glow: transparent;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--text);
+        background: #161617;
+        font:
+          15px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+      }
+      header,
+      main,
+      footer {
+        max-width: 1090px;
+        width: 92%;
+        margin: auto;
+      }
+      header,
+      .row,
+      .top,
+      nav,
+      .control,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      header {
+        height: 80px;
+        justify-content: space-between;
+      }
+      .brand {
+        font:
+          bold 23px/1.1 -apple-system,
+          BlinkMacSystemFont,
+          sans-serif;
+        letter-spacing: -0.7px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .brand svg {
+        height: 30px;
+        width: 33px;
+        stroke: var(--accent);
+        stroke-width: 3;
+        stroke-linecap: round;
+      }
+      #network {
+        color: var(--green);
+        font-size: 13px;
+      }
+      #network:before {
+        content: '';
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: currentColor;
+        margin: 0 7px 2px 0;
+      }
+      nav {
+        column-gap: 28px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 26px;
+        overflow: auto;
+        scrollbar-width: none;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #444446;
+        border-radius: 9px;
+        padding: 10px 12px;
+        background: #19191b;
+        min-width: 0;
+        max-width: 100%;
+      }
+      button,
+      select,
+      input[type='color'],
+      input[type='checkbox'],
+      input[type='range'] {
+        cursor: pointer;
+      }
+      button {
+        font-weight: 550;
+        white-space: nowrap;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--accent);
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      .primary {
+        color: #281605;
+        background: var(--accent);
+        border: 0;
+        padding: 11px 22px;
+      }
+      nav button {
+        font-weight: 500;
+        line-height: 24px;
+        padding: 10px 0 14px;
+        color: var(--muted);
+        background: none;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        border-radius: 0;
+      }
+      nav button.active {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      section,
+      .card,
+      .hero {
+        background: var(--card);
+        border: 1px solid var(--line);
+        padding: 24px;
+        border-radius: 18px;
+        min-width: 0;
+      }
+      section {
+        margin-bottom: 18px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 26px;
+        letter-spacing: -0.6px;
+        margin: 6px 0 20px;
+      }
+      h2 {
+        font-size: 18px;
+        letter-spacing: -0.35px;
+      }
+      h3 {
+        font-size: 15px;
+      }
+      small,
+      .hint,
+      footer,
+      label {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      p.hint {
+        margin-top: 12px;
+      }
+      a {
+        color: var(--accent);
+      }
+      .grid,
+      .split,
+      .metrics,
+      .fields {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+      .split {
+        grid-template-columns: minmax(0, 1.52fr) minmax(325px, 1fr);
+      }
+      .fields {
+        margin-top: 16px;
+        gap: 17px 20px;
+      }
+      .metrics {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        margin: 15px 0 26px;
+      }
+      .metrics .card {
+        padding: 18px 20px;
+      }
+      .reading {
+        font-size: 29px;
+        font-weight: 550;
+        letter-spacing: -0.8px;
+        margin: 7px 0 3px;
+        font-variant-numeric: tabular-nums;
+      }
+      .reading span {
+        font-size: 16px;
+        color: #b8b1ab;
+        font-weight: 400;
+        letter-spacing: 0;
+      }
+      .card small {
+        display: block;
+        overflow-wrap: anywhere;
+      }
+      .top,
+      footer {
+        justify-content: space-between;
+      }
+      .top {
+        flex-wrap: wrap;
+      }
+      .hero {
+        background:
+          radial-gradient(ellipse at 50% 52%, #392519 0, transparent 71%),
+          linear-gradient(164deg, #272423, #1c1b1b);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .digits {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 2%;
+        margin: 30px 0;
+      }
+      .tube {
+        position: relative;
+        width: 14%;
+        aspect-ratio: 0.63;
+        border-radius: 46% 46% 26% 26%/31% 31% 13% 13%;
+        background: linear-gradient(
+          95deg,
+          #57493e 0,
+          #302a2580 5%,
+          #f6dcc520 12%,
+          #130f0a77 28%,
+          #18131099 79%,
+          #5f554c88 96%,
+          #1d1919
+        );
+        border: 1px solid #68584c;
+        box-shadow:
+          inset 0 0 3px #ffe2cc4d,
+          0 8px 8px -5px var(--glow);
+        display: grid;
+        place-items: center;
+      }
+      .tube:nth-child(2),
+      .tube:nth-child(4) {
+        margin-right: 3%;
+      }
+      .tube:before {
+        content: '';
+        position: absolute;
+        inset: 10% 6%;
+        background:
+          repeating-linear-gradient(60deg, #c59e781b 0 1px, transparent 1px 5px),
+          repeating-linear-gradient(-60deg, #c59e781b 0 1px, transparent 1px 5px);
+        border-radius: 26%;
+      }
+      .tube:after {
+        content: '';
+        position: absolute;
+        bottom: -5px;
+        height: 8px;
+        width: 86%;
+        background: linear-gradient(90deg, #40352e, #857464 24%, #261f1b 81%, #655547);
+        border-radius: 4px;
+        box-shadow: 0 3px 13px #0009;
+      }
+      .tube b {
+        font:
+          300 clamp(30px, 5.55vw, 65px) / 1 'Helvetica Neue',
+          Arial,
+          sans-serif;
+        transform: scaleX(0.88);
+        color: #ffc991;
+        -webkit-text-stroke: 0.6px #ffae63;
+        text-shadow:
+          0 0 3px #ff8035,
+          0 0 10px #ff6c14,
+          0 0 20px #ff6000;
+        z-index: 1;
+      }
+      .hero small {
+        color: #c1b3a5;
+      }
+      .hero .top span {
+        font-size: 14px;
+      }
+      .control {
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 18px;
+      }
+      .control label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      input[type='checkbox'] {
+        appearance: none;
+        display: inline-block;
+        background: #49494c;
+        border: none;
+        border-radius: 24px;
+        min-width: 42px;
+        width: 42px;
+        height: 24px;
+        padding: 3px;
+        margin: 0;
+        vertical-align: middle;
+      }
+      input[type='checkbox']:before {
+        display: block;
+        content: '';
+        background: white;
+        border-radius: 50%;
+        width: 18px;
+        height: 18px;
+      }
+      input[type='checkbox']:checked {
+        background: var(--accent);
+      }
+      input[type='checkbox']:checked:before {
+        transform: translateX(18px);
+        background: #2c1e15;
+      }
+      input[type='range'] {
+        width: 100%;
+        padding: 0;
+        accent-color: var(--accent);
+        margin: 14px 0 0;
+      }
+      input[type='color'] {
+        height: 34px;
+        width: 45px;
+        padding: 3px;
+      }
+      input:not([type]),
+      input[type='text'],
+      input[type='password'],
+      input[type='number'],
+      select {
+        width: 100%;
+        display: block;
+        margin-top: 6px;
+        color: var(--text);
+      }
+      .hero select,
+      .top select {
+        width: auto;
+        margin: 0;
+        max-width: 60%;
+      }
+      output {
+        color: var(--accent);
+        font-variant-numeric: tabular-nums;
+      }
+      span.good {
+        color: var(--green);
+      }
+      .warn,
+      #network.warn {
+        color: #ffb978;
+      }
+      dl {
+        margin: 8px 0 0;
+      }
+      dl div {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        justify-content: space-between;
+        padding: 11px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      dl div:last-child {
+        border: 0;
+        padding-bottom: 0;
+      }
+      dt {
+        color: #b4b2b0;
+      }
+      dt {
+        overflow-wrap: anywhere;
+        min-width: 0;
+      }
+      dd {
+        margin: 0;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+      input:disabled {
+        opacity: 0.5;
+      }
+      .wide {
+        grid-column: 1/-1;
+      }
+      footer {
+        padding: 26px 0 44px;
+      }
+      #msg {
+        pointer-events: none;
+        position: fixed;
+        left: 50%;
+        bottom: 16px;
+        transform: translateX(-50%);
+        background: #f9eee2;
+        color: #29231d;
+        box-shadow: 0 8px 24px #0005;
+        padding: 12px 20px;
+        border-radius: 12px;
+        max-width: 90vw;
+        z-index: 5;
+      }
+      [hidden],
+      #msg:empty {
+        display: none !important;
+      }
+      .bar {
+        bottom: 0;
+        background: #161617f5;
+        border-top: 1px solid var(--line);
+        padding: 15px 0;
+        z-index: 3;
+      }
+      #radar {
+        position: relative;
+        width: 100%;
+        max-width: 385px;
+        margin: 18px auto 0;
+        aspect-ratio: 1;
+        border: 1px solid #54483e;
+        border-radius: 50%;
+        background:
+          linear-gradient(90deg, transparent 49.8%, #53483f 50%, transparent 50.2%),
+          linear-gradient(transparent 49.8%, #53483f 50%, transparent 50.2%),
+          radial-gradient(
+            circle,
+            #ffa65d 0 2%,
+            transparent 2.3% 23%,
+            #574536 23.2%,
+            transparent 23.6% 46%,
+            #574536 46.3%,
+            transparent 46.7%
+          );
+      }
+      #radar button {
+        position: absolute;
+        scroll-margin-block: 96px;
+        transform: translate(-50%, -50%);
+        font-size: 13px;
+        width: 29px;
+        height: 29px;
+        background: #403a35;
+        color: var(--accent);
+        border: 1px solid #9a6d4a;
+        border-radius: 50%;
+        padding: 0;
+      }
+      #places {
+        overflow: auto;
+        max-height: 430px;
+      }
+      #places button {
+        text-align: left;
+        width: 100%;
+        white-space: normal;
+        margin-top: 7px;
+        display: grid;
+        gap: 3px;
+        overflow-wrap: anywhere;
+      }
+      #radar button.active,
+      #places button.active {
+        border-color: var(--accent);
+        background: #48301f;
+        z-index: 1;
+      }
+      #radar:before {
+        position: absolute;
+        content: 'С';
+        top: 4px;
+        left: 49%;
+        color: #98928a;
+        font-size: 12px;
+      }
+      #pick .row {
+        flex-wrap: wrap;
+        margin: 15px 0;
+      }
+      .notice {
+        border-left: 3px solid var(--accent);
+        padding: 10px 14px;
+        margin: 12px 0 20px;
+        color: #e3c9b0;
+        background: #34291f;
+      }
+      @media (max-width: 850px) {
+        .split {
+          grid-template-columns: 1fr;
+        }
+        .tube {
+          max-width: 80px;
+        }
+        .tube b {
+          font-size: clamp(34px, 10vw, 68px);
+        }
+        .metrics {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 600px) {
+        header {
+          height: 66px;
+        }
+        nav {
+          gap: 0;
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          margin-bottom: 16px;
+        }
+        nav button {
+          padding: 8px 0;
+          font-size: 14px;
+        }
+        .grid,
+        .fields {
+          grid-template-columns: 1fr;
+        }
+        .hero,
+        .card,
+        section {
+          padding: 16px;
+          border-radius: 14px;
+        }
+        .digits {
+          margin: 24px 0;
+        }
+        .metrics {
+          gap: 10px;
+        }
+        .metrics .card {
+          padding: 13px;
+        }
+        .reading {
+          font-size: 24px;
+        }
+        .reading span {
+          font-size: 13px;
+        }
+        body {
+          font-size: 14px;
+        }
+        h1 {
+          font-size: 22px;
+        }
+        #network {
+          font-size: 12px;
+        }
+        .row {
+          flex-wrap: wrap;
+        }
+        .bar small {
+          max-width: 50%;
+        }
+        #msg {
+          width: 90vw;
+        }
+        .hero select {
+          max-width: 58%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 32" fill="none" aria-hidden="true">
+          <path d="M3 9v14M9 5v22M15 10v12M21 5v22M27 5v22M33 10v12" /></svg
+        >ESPNixie
+      </div>
+      <div id="network">Подключение</div>
+    </header>
+    <main>
+      <nav id="nav" aria-label="Разделы"></nav>
+      <div id="notice"></div>
+      <form id="view"><p>Загружаем настройки…</p></form>
+    </main>
+    <footer><span>ESPNixie · ESP8266</span><span id="saveState"></span></footer>
+    <div role="status" id="msg"></div>
+    <script>
+      'use strict';
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s ?? '').replace(
+          /[&<>"']/g,
+          (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+        );
+      const hex = (n) => '#' + n.toString(16).padStart(6, '0');
+      const age = (n) =>
+        n == null
+          ? '—'
+          : n < 60
+            ? n + ' с'
+            : n < 3600
+              ? Math.floor(n / 60) + ' мин'
+              : Math.floor(n / 3600) + ' ч ' + Math.floor((n % 3600) / 60) + ' мин';
+      const offset = (n) =>
+        'UTC' +
+        (n >= 0 ? '+' : '−') +
+        String(Math.floor(Math.abs(n) / 60)).padStart(2, '0') +
+        ':' +
+        String(Math.abs(n) % 60).padStart(2, '0');
+      const zones = [
+        'Свой сдвиг',
+        'UTC',
+        'Калининград',
+        'Москва',
+        'Самара',
+        'Екатеринбург',
+        'Омск',
+        'Красноярск',
+        'Иркутск',
+        'Якутск',
+        'Владивосток',
+        'Магадан',
+        'Камчатка',
+        'UTC+13',
+        'Лондон',
+        'Берлин',
+        'Нью-Йорк',
+        'Чикаго',
+        'Денвер',
+        'Лос-Анджелес',
+      ];
+      const tabs = ['Обзор', 'Профили', 'Narodmon', 'MQTT', 'Сеть и время', 'Диагностика'];
+      const names = ['На улице', 'Влажность', 'Давление', 'В комнате'],
+        units = ['°C', '%', 'мм рт. ст.', '°C'];
+      let cfg,
+        state,
+        stations = [],
+        page = 0,
+        edit = 0,
+        sel = 0,
+        dirty = false,
+        seen = 0,
+        timer,
+        lightTimer,
+        pending = Promise.resolve(),
+        working = false,
+        lightUntil = 0;
+      function message(s) {
+        clearTimeout(timer);
+        $('msg').textContent = s;
+        timer = setTimeout(() => ($('msg').textContent = ''), 4200);
+      }
+      async function api(url, data) {
+        const r = await fetch(
+          '/api/' + url,
+          data
+            ? {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Nixie': '1' },
+                body: JSON.stringify(data),
+              }
+            : { cache: 'no-store' },
+        );
+        if (!r.ok)
+          throw Error(
+            r.status === 400
+              ? 'Проверьте поля и длину значений в байтах.'
+              : r.status === 409
+                ? 'Конфигурация изменилась. Обновите страницу.'
+                : 'Ошибка HTTP ' + r.status,
+          );
+        return r.json();
+      }
+      function title(i) {
+        return names[i] || cfg.feeds[i - 4].name || 'MQTT ' + (i - 3);
+      }
+      function fmt(i, v) {
+        return v == null
+          ? '—'
+          : Number(v)
+              .toFixed(i < 4 ? 1 : cfg.feeds[i - 4].decimals)
+              .replace('.', ',');
+      }
+      function pairs(rows) {
+        return (
+          '<dl>' +
+          rows.map(([k, v]) => '<div><dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd></div>').join('') +
+          '</dl>'
+        );
+      }
+      function field(key, label, val, type = 'text', extra = '') {
+        const valAttr = type === 'checkbox' ? (val ? ' checked' : '') : ' value="' + esc(val) + '"';
+        return (
+          '<label>' +
+          esc(label) +
+          (type === 'checkbox' ? ' &nbsp;' : '') +
+          '<input id="' +
+          key +
+          '" type="' +
+          type +
+          '" ' +
+          extra +
+          valAttr +
+          '></label>'
+        );
+      }
+      function num(key, label, val, lo, hi, step = 1) {
+        return field(
+          key,
+          label,
+          val,
+          'number',
+          'required min="' + lo + '" max="' + hi + '" step="' + step + '"',
+        );
+      }
+      function options(key, items, index) {
+        return (
+          '<select id="' +
+          key +
+          '">' +
+          items
+            .map(
+              (s, i) =>
+                '<option value="' + i + '"' + (i === index ? ' selected' : '') + '>' + esc(s) + '</option>',
+            )
+            .join('') +
+          '</select>'
+        );
+      }
+      function secret(k, label, saved, min = 0, max = 64) {
+        const placeholder = saved ? 'Сохранено · пусто = без изменений' : '';
+        return (
+          field(
+            k,
+            label,
+            '',
+            'password',
+            'autocomplete="new-password" placeholder="' +
+              placeholder +
+              '" minlength="' +
+              min +
+              '" maxlength="' +
+              max +
+              '"',
+          ) +
+          (saved && k !== 'admin'
+            ? field('clear' + k[0].toUpperCase() + k.slice(1), 'Удалить при сохранении', false, 'checkbox')
+            : '')
+        );
+      }
+      function paths() {
+        return cfg.modes.map((p) => p.name);
+      }
+      function overview() {
+        const p = cfg.modes[cfg.active];
+        return (
+          '<div class="split"><div class="hero"><div class="top"><small>Время на часах</small><span id="zoneLabel"></span></div><div class="digits" aria-label="Время">' +
+          '<div class="tube"><b>–</b></div>'.repeat(6) +
+          '</div><div class="top"><label for="active">Профиль</label>' +
+          options('active', paths(), cfg.active) +
+          '</div></div>' +
+          '<div class="card"><div class="top"><h2>Подсветка</h2>' +
+          field('light', 'Вкл.', p.light, 'checkbox') +
+          '</div>' +
+          '<div class="control"><label for="brightness">Яркость LED</label><output id="pct"></output></div><input id="brightness" type="range" min="0" max="255" value="' +
+          p.brightness +
+          '">' +
+          '<div class="control">' +
+          field('color', 'Фон', hex(p.color), 'color') +
+          field('minus', 'Минус', hex(p.minus), 'color') +
+          '</div><p id="sign" class="hint"></p></div></div>' +
+          '<div class="top" style="margin-top:26px"><h2>Показания</h2><small id="current"></small></div><div class="metrics" id="values"></div><div class="grid" id="details"></div>'
+        );
+      }
+      function clockFace() {
+        if (!state || !$('zoneLabel')) return;
+        const t = state.epoch
+          ? new Date((state.epoch + state.utc * 60) * 1000 + Date.now() - seen)
+              .toISOString()
+              .slice(11, 19)
+              .replaceAll(':', '')
+          : '––––––';
+        document.querySelectorAll('.tube b').forEach((el, i) => (el.textContent = t[i]));
+        $('zoneLabel').textContent = (cfg.zone ? zones[cfg.zone] + ' · ' : '') + offset(state.utc);
+      }
+      function showSign() {
+        const a = $('color').value,
+          b = $('minus').value;
+        const diff = [1, 3, 5].reduce(
+          (r, i) => r + Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)),
+          0,
+        );
+        const close = $('light').checked && diff < 95;
+        $('sign').className = close ? 'hint warn' : 'hint';
+        $('sign').textContent = close
+          ? 'Цвета похожи. Выберите более заметный цвет минуса.'
+          : 'Цвет минуса виден под цифрами отрицательного числа, даже если фон выключен.';
+        document.documentElement.style.setProperty(
+          '--glow',
+          $('light').checked
+            ? a + Math.max(0, +$('brightness').value).toString(16).padStart(2, '0')
+            : 'transparent',
+        );
+        $('pct').textContent = Math.round($('brightness').value / 2.55) + ' %';
+      }
+      function lighting() {
+        lightUntil = Date.now() + 3500;
+        const active = +$('active').value;
+        if (active !== cfg.active) {
+          cfg.active = active;
+          $('view').innerHTML = overview();
+          update();
+        }
+        const p = cfg.modes[active];
+        const minus = parseInt($('minus').value.slice(1), 16);
+        if (!minus) {
+          $('minus').value = hex(p.minus);
+          message('Чёрный цвет скрывает минус. Выберите другой.');
+          return;
+        }
+        const data = {
+          active,
+          light: $('light').checked,
+          brightness: +$('brightness').value,
+          color: parseInt($('color').value.slice(1), 16),
+          minus,
+        };
+        Object.assign(p, data);
+        delete p.active;
+        showSign();
+        clearTimeout(lightTimer);
+        lightTimer = setTimeout(() => {
+          pending = pending
+            .then(() => api('light', data))
+            .catch((e) => message('Не удалось сохранить. ' + e.message));
+        }, 160);
+      }
+      function profile() {
+        const p = cfg.modes[edit];
+        return (
+          '<section><div class="top"><h2>Настройка профиля</h2>' +
+          options('edit', paths(), edit) +
+          '</div><div class="fields">' +
+          field('name', 'Название', p.name, 'text', 'required maxlength="32"') +
+          field('blink', 'Мигание точек', p.blink, 'checkbox') +
+          '</div></section>' +
+          '<section><h2>Длительность показа</h2><p class="hint">Между показаниями всегда появляется время. Ноль отключает показ. Если данных нет или они устарели, часы пропустят этот экран.</p><div class="fields">' +
+          p.seconds
+            .map((n, i) => num('d' + i, (i ? title(i - 1) : 'Время') + ', с', n, i ? 0 : 1, 240))
+            .join('') +
+          '</div></section>'
+        );
+      }
+      function weatherForm() {
+        return (
+          '<section><div class="top"><h2>Публичные станции</h2>' +
+          field('weather', 'Получать данные', cfg.weather, 'checkbox') +
+          '</div><div class="fields">' +
+          secret('key', 'Ключ API Narodmon', cfg.hasKey) +
+          num('poll', 'Интервал, с', cfg.poll, 60, 3600) +
+          num('lat', 'Широта', cfg.lat, -90, 90, 'any') +
+          num('lon', 'Долгота', cfg.lon, -180, 180, 'any') +
+          num('radius', 'Радиус, км', cfg.radius, 1, 111) +
+          num('limit', 'Станций в запросе', cfg.limit, 1, 20) +
+          '<label class="wide">Температура при автоматическом выборе' +
+          options('rule', ['Ближайшая станция', 'Второй минимум'], Number(cfg.secondMin)) +
+          '</label></div>' +
+          '<p class="hint">Для второго минимума нужно два показания. Если доступно одно, увидите его. Для влажности и давления автоматически выбирается ближайшая станция.</p></section>' +
+          '<section><div class="top"><h2>Станции рядом</h2><button type="button" id="reload">Обновить список</button></div><p class="hint">Схема последнего ответа. Центр — сохранённые координаты, север вверху. Выберите станцию по номеру или из списка.</p>' +
+          '<div class="grid"><div id="radar"></div><div id="places"></div></div><div id="pick"></div><div class="fields" id="pins"></div></section><div id="details"></div>'
+        );
+      }
+      function drawStations() {
+        if (!$('places')) return;
+        const radar = $('radar'),
+          places = $('places'),
+          s = stations[sel];
+        radar.hidden = !stations.length;
+        places.innerHTML = stations.length
+          ? ''
+          : '<p class="hint">Нет полученных станций. Проверьте ключ, координаты, время и статус запроса.</p>';
+        radar.innerHTML = '';
+        stations.forEach((v, i) => {
+          const x = (v.lon - cfg.lon) * 111 * Math.cos((cfg.lat * Math.PI) / 180),
+            y = (v.lat - cfg.lat) * 111;
+          const scale = 46 / Math.max(cfg.radius, Math.hypot(x, y));
+          const a = ' type="button" data-place="' + i + '" class="' + (i === sel ? 'active' : '') + '"';
+          if (v.lat != null && v.lon != null)
+            radar.innerHTML +=
+              '<button' +
+              a +
+              ' style="left:' +
+              (50 + x * scale) +
+              '%;top:' +
+              (50 - y * scale) +
+              '%" aria-label="' +
+              esc(v.name || v.id) +
+              '">' +
+              (i + 1) +
+              '</button>';
+          places.innerHTML +=
+            '<button' +
+            a +
+            '>' +
+            (i + 1) +
+            '. ' +
+            esc(v.name || 'Станция') +
+            ' · ' +
+            v.km.toFixed(1) +
+            ' км<small>№ ' +
+            v.id +
+            ' &nbsp; ' +
+            v.values.map((r, j) => (r.v == null ? '—' : fmt(j, r.v) + ' ' + units[j])).join(' · ') +
+            '</small></button>';
+        });
+        $('pick').innerHTML = s
+          ? '<div class="row"><h3>' +
+            esc(s.name || s.id) +
+            '</h3>' +
+            (s.lat != null && s.lon != null
+              ? '<a target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=' +
+                s.lat +
+                '&mlon=' +
+                s.lon +
+                '#map=14/' +
+                s.lat +
+                '/' +
+                s.lon +
+                '">Открыть в OpenStreetMap ↗</a>'
+              : '') +
+            '</div><div class="row">' +
+            s.values
+              .map((v, i) =>
+                v.v == null
+                  ? ''
+                  : '<button type="button" data-pin="' +
+                    i +
+                    '">' +
+                    names[i] +
+                    ' · ' +
+                    fmt(i, v.v) +
+                    ' ' +
+                    units[i] +
+                    ' · ' +
+                    age(v.age) +
+                    '</button>',
+              )
+              .join('') +
+            '</div>'
+          : '';
+      }
+      function pins() {
+        $('pins').innerHTML =
+          cfg.pin
+            .map((id, i) => {
+              const ids = [0, ...stations.filter((s) => s.values[i].v != null).map((s) => s.id)];
+              if (!ids.includes(id)) ids.push(id);
+              return (
+                '<label>' +
+                names[i] +
+                '<select id="pin' +
+                i +
+                '">' +
+                ids
+                  .map(
+                    (n) =>
+                      '<option value="' +
+                      n +
+                      '"' +
+                      (id === n ? ' selected' : '') +
+                      '>' +
+                      (n
+                        ? '№ ' + n + ' ' + esc(stations.find((s) => s.id === n)?.name || '')
+                        : 'Автоматически') +
+                      '</option>',
+                  )
+                  .join('') +
+                '</select></label>'
+              );
+            })
+            .join('') +
+          '<p class="hint">Если выбранная станция перестанет обновляться, её показания исчезнут по истечении срока годности. Выбор сохраняется до переключения в автоматический режим.</p>';
+      }
+      async function loadStations() {
+        try {
+          stations = await api('stations');
+          sel = 0;
+          if (page === 2) {
+            drawStations();
+            if (!dirty) pins();
+          }
+        } catch (e) {
+          message(e.message);
+        }
+      }
+      function mqttForm() {
+        return (
+          '<section><div class="top"><h2>Брокер MQTT</h2>' +
+          field('mqtt', 'Подключаться', cfg.mqtt, 'checkbox') +
+          '</div><div class="fields">' +
+          field('host', 'Адрес брокера', cfg.host, 'text', 'maxlength="64"') +
+          num('port', 'Порт TCP', cfg.port, 1, 65535) +
+          field('user', 'Пользователь', cfg.user) +
+          secret('password', 'Пароль MQTT', cfg.hasPassword) +
+          '</div><p class="hint">Соединение без TLS для доверенной локальной сети. Каждому каналу можно задать свой интервал показа в профиле. Устаревшие данные пропускаются.</p></section>' +
+          '<section><div class="top"><h2>Управление часами</h2>' +
+          field('controlEnabled', 'Принимать команды', cfg.controlEnabled, 'checkbox') +
+          '</div><div class="fields">' +
+          field('base', 'Базовый топик', cfg.base, 'text', 'maxlength="64" required') +
+          field('remoteReboot', 'Разрешить перезагрузку', cfg.remoteReboot, 'checkbox') +
+          '</div><p class="hint">Используйте закрытый брокер с правами на топики. Отправляйте команды без retain. Часы публикуют состояние в /state, доступность в /availability и подтверждения в /ack относительно базового топика.</p><details><summary>Примеры команд</summary><div id="examples"></div></details></section>' +
+          cfg.feeds
+            .map(
+              (f, i) =>
+                '<section><div class="top"><h2>Канал ' +
+                (i + 1) +
+                '</h2><output id="feedValue' +
+                i +
+                '"></output></div><div class="fields">' +
+                field(
+                  'name' + i,
+                  'Название и единицы',
+                  f.name,
+                  'text',
+                  'maxlength="32" placeholder="Например, CO₂, ppm"',
+                ) +
+                field('topic' + i, 'Топик', f.topic, 'text', 'maxlength="96" placeholder="home/room/air"') +
+                field(
+                  'field' + i,
+                  'Путь к числу в JSON',
+                  f.field,
+                  'text',
+                  'maxlength="40" placeholder="Например, air.co2"',
+                ) +
+                num('ttl' + i, 'Срок годности, с', f.ttl, 5, 65535) +
+                num('decimals' + i, 'Цифр после запятой', f.decimals, 0, 3) +
+                '</div>' +
+                '<p class="hint">Для простого числа оставьте путь пустым. Для relayController укажите temperature. Пустой топик отключает канал.</p></section>',
+            )
+            .join('')
+        );
+      }
+      function network() {
+        return (
+          '<section><h2>Часовой пояс и синхронизация</h2><div class="fields"><label>Часовой пояс' +
+          options('zone', zones, cfg.zone) +
+          '</label>' +
+          num('utc', 'Свой сдвиг UTC, мин', cfg.utc, -720, 840) +
+          field('ntp', 'Сервер NTP', cfg.ntp, 'text', 'required maxlength="64"') +
+          '</div><p class="hint">Для европейских и американских городов переход на летнее время автоматический. Резервный сервер — time.nist.gov.</p></section>' +
+          '<section><div class="top"><h2>Wi-Fi</h2>' +
+          field('dhcp', 'DHCP', cfg.dhcp, 'checkbox') +
+          '</div><div class="fields">' +
+          field('ssid', 'Название сети', cfg.ssid, 'text', 'required maxlength="32"') +
+          secret('pass', 'Пароль Wi-Fi', cfg.hasPass, 8, 63) +
+          ['IP-адрес', 'Маска', 'Шлюз', 'DNS']
+            .map((s, i) => {
+              const k = ['ip', 'mask', 'gateway', 'dns'][i];
+              return field(k, s, cfg[k], 'text', 'required maxlength="15"');
+            })
+            .join('') +
+          '</div><p class="hint">После 60 секунд без подключения появится точка ESPNixie. Пароль — NX и шесть цифр на лампах. Адрес настройки — 192.168.4.1.</p></section>' +
+          '<section><h2>Доступ</h2><div class="fields">' +
+          secret('admin', 'Пароль пользователя admin', cfg.hasAdmin, 8, 48) +
+          secret('ota', 'Пароль ArduinoOTA', cfg.hasOta, 8, 48) +
+          '</div><p class="hint">Пароль от 8 символов. На первом запуске задайте пароль admin. OTA без пароля отключена. Для HTTP используйте доверенную сеть.</p></section>'
+        );
+      }
+      function conditions() {
+        if (page === 4) {
+          $('utc').disabled = +$('zone').value !== 0;
+          ['ip', 'gateway', 'mask', 'dns'].forEach((k) => ($(k).disabled = $('dhcp').checked));
+          $('admin').required = !cfg.hasAdmin;
+        }
+        if (page === 2) $('key').required = $('weather').checked && !cfg.hasKey;
+        if (page === 3) {
+          $('host').required = $('mqtt').checked;
+          $('base').required = $('controlEnabled').checked;
+          $('remoteReboot').disabled = !$('controlEnabled').checked;
+          $('examples').innerHTML = pairs(
+            [
+              ['mode', 'auto, clock, t, h, p, i, mqtt1…4'],
+              ['alarm', 'on / off'],
+              ['profile', '1…3'],
+              ['number', '001234'],
+              ['timer', '0…86400 с'],
+              ['stopwatch', 'start, pause, resume, stop'],
+              ['light', 'on, off, toggle'],
+              ['brightness', '0…255'],
+              ['color', '#FF9955'],
+              ['minus', '#0000FF'],
+              ['tz', '240 (мин)'],
+              ['reboot', 'restart'],
+            ].map(([k, v]) => [$('base').value + '/set/' + k, v]),
+          );
+        }
+      }
+      function render(n, force = false) {
+        if (dirty && !force && !confirm('Отменить несохранённые изменения?')) return false;
+        dirty = false;
+        page = n;
+        $('nav').innerHTML = tabs
+          .map(
+            (s, i) =>
+              '<button data-tab="' + i + '" class="' + (i === page ? 'active' : '') + '">' + s + '</button>',
+          )
+          .join('');
+        $('view').innerHTML =
+          (page ? '<h1>' + tabs[page] + '</h1>' : '') +
+          [overview, profile, weatherForm, mqttForm, network, () => '<div id="details"></div>'][page]() +
+          (page && page !== 5
+            ? '<div class="bar top"><small id="saveHint">Изменения хранятся в часах</small><button class="primary" type="submit">Сохранить</button></div>'
+            : '');
+        if (page === 2) {
+          drawStations();
+          pins();
+          loadStations();
+        }
+        conditions();
+        update();
+        return true;
+      }
+      function update() {
+        const s = state;
+        $('network').textContent =
+          (s.network === 'ap' ? 'Точка доступа' : s.network === 'online' ? 'В сети' : 'Подключение') +
+          ' · ' +
+          s.ip;
+        $('network').className = s.network === 'online' ? '' : 'warn';
+        $('saveState').textContent = s.saveError ? 'Ошибка записи' : s.dirty ? 'Сохраняем…' : '';
+        const health = !cfg.weather
+          ? 'Выключен'
+          : !s.epoch
+            ? 'Ожидание NTP'
+            : s.pollAge == null
+              ? 'Ожидание запроса'
+              : s.http !== 200
+                ? 'HTTP / сеть ' + s.http
+                : s.api
+                  ? 'Ошибка API ' + s.api
+                  : 'Получено станций: ' + s.stations;
+        const mq = !cfg.mqtt ? 'Выключен' : s.broker ? 'Подключён' : 'Нет соединения · ' + s.reason;
+        const nm = [
+          ['Narodmon', health],
+          ['Последний успех', age(s.goodAge)],
+          ['Последний запрос', age(s.pollAge)],
+          ['Время запроса', s.duration + ' мс'],
+          ['Данные JSON', s.bytes + ' Б'],
+          ['HTTP / API', s.http + ' / ' + s.api],
+        ];
+        const scan = [
+          ['Период сканирования', '2,5 мс'],
+          ['Пик вне запроса', s.peak + ' мкс'],
+          ['Пик при загрузке', s.pollPeak + ' мкс'],
+          ['Задержки при загрузке', s.pollLate],
+          ['Задержки всего', s.late],
+        ];
+        const diag = (name, rows) => '<section><h2>' + name + '</h2>' + pairs(rows) + '</section>';
+        if (page === 0) {
+          if (Date.now() > lightUntil && s.light != null) {
+            const p = cfg.modes[s.active];
+            cfg.active = s.active;
+            cfg.zone = s.zone;
+            cfg.utc = s.utc;
+            $('active').value = s.active;
+            for (const k of ['light', 'brightness', 'color', 'minus']) p[k] = s[k];
+            $('light').checked = p.light;
+            $('brightness').value = p.brightness;
+            $('color').value = hex(p.color);
+            $('minus').value = hex(p.minus);
+          }
+          clockFace();
+          showSign();
+          $('current').textContent =
+            'На лампах · ' +
+            (s.screen === 0
+              ? 'время'
+              : s.screen > 8
+                ? ['число', 'сигнал', 'секундомер', 'таймер'][s.screen - 9]
+                : title(s.screen - 1));
+          $('values').innerHTML = s.values
+            .map((v, i) =>
+              i >= 4 && (!cfg.mqtt || !cfg.feeds[i - 4].topic)
+                ? ''
+                : '<div class="card"><small>' +
+                  esc(title(i)) +
+                  '</small><div class="reading">' +
+                  fmt(i, v.v) +
+                  ' <span>' +
+                  (units[i] || '') +
+                  '</span></div><small>' +
+                  (v.v == null
+                    ? 'Нет данных'
+                    : (v.station ? '№ ' + v.station : i === 3 ? 'DS18B20' : 'MQTT') + ' · ' + age(v.age)) +
+                  '</small></div>',
+            )
+            .join('');
+          $('details').innerHTML =
+            diag('Источники', [
+              ['Narodmon', health],
+              ['MQTT', mq],
+              ['DS18B20', s.probe ? 'Подключён' : 'Нет данных'],
+            ]) +
+            diag('Часы', [
+              ['Сигнал Wi-Fi', s.network === 'online' ? s.rssi + ' дБм' : '—'],
+              ['Синхронизация NTP', s.sync ? age(s.epoch - s.sync) : 'Ожидание'],
+              ['Без перезагрузки', age(s.uptime)],
+            ]);
+        } else if (page === 2) $('details').innerHTML = diag('Последний ответ', nm);
+        else if (page === 3)
+          cfg.feeds.forEach((f, i) => ($('feedValue' + i).textContent = fmt(i + 4, s.values[i + 4].v)));
+        else if (page === 5)
+          $('details').innerHTML =
+            '<div class="grid">' +
+            diag('Развёртка ламп', scan) +
+            diag('Narodmon', nm) +
+            diag('Система', [
+              ['Свободно RAM', s.heap + ' Б'],
+              ['Крупнейший блок', s.block + ' Б'],
+              ['Контроллер', 'ESP8266 · ' + s.cpu + ' МГц'],
+              ['Chip ID', s.chip.toString(16).padStart(6, '0').toUpperCase()],
+              ['Флеш', s.flash / 1048576 + ' МиБ · ' + s.flash + ' Б'],
+              ['ID флеш', '0x' + s.flashId.toString(16).padStart(6, '0').toUpperCase()],
+              ['Размер прошивки', s.sketch + ' Б'],
+              ['Место для OTA', s.otaSpace + ' Б'],
+              ['Время работы', age(s.uptime)],
+            ]) +
+            diag('Датчики и сеть', [
+              ['MQTT', mq],
+              ['Ошибки подписок', s.subErrors],
+              ['Отклонено сообщений', s.invalid],
+              ['Датчик в комнате', s.probe ? 'В сети' : 'Недоступен'],
+              ['Wi-Fi', s.rssi + ' дБм'],
+            ]) +
+            '</div><p class="hint">Задержкой считается пауза между переключениями ламп дольше 3,75 мс. Показатели загрузки относятся к последнему запросу Narodmon.</p>';
+      }
+      function getSettings() {
+        const next = JSON.parse(JSON.stringify(cfg));
+        function copy(to, key, id = key) {
+          const el = $(id);
+          if (el)
+            to[key] =
+              el.type === 'checkbox'
+                ? el.checked
+                : el.type === 'number' || el.tagName === 'SELECT'
+                  ? +el.value
+                  : el.value;
+        }
+        if (page === 1) {
+          const p = next.modes[edit];
+          copy(p, 'name');
+          copy(p, 'blink');
+          p.seconds.forEach((_, i) => copy(p.seconds, i, 'd' + i));
+        } else if (page === 2) {
+          for (const k of ['key', 'clearKey', 'weather', 'radius', 'lat', 'lon', 'limit', 'poll'])
+            copy(next, k);
+          next.secondMin = !!+$('rule').value;
+          next.pin.forEach((_, i) => copy(next.pin, i, 'pin' + i));
+        } else if (page === 3) {
+          for (const k of [
+            'host',
+            'port',
+            'user',
+            'password',
+            'clearPassword',
+            'mqtt',
+            'controlEnabled',
+            'base',
+            'remoteReboot',
+          ])
+            copy(next, k);
+          next.feeds.forEach((f, i) => Object.keys(f).forEach((k) => copy(f, k, k + i)));
+        } else if (page === 4) {
+          for (const k of [
+            'ssid',
+            'pass',
+            'clearPass',
+            'admin',
+            'ota',
+            'clearOta',
+            'ip',
+            'mask',
+            'gateway',
+            'dns',
+            'dhcp',
+            'utc',
+            'zone',
+            'ntp',
+          ])
+            copy(next, k);
+        }
+        return next;
+      }
+      $('nav').onclick = (e) => {
+        if (e.target.dataset.tab != null && !working) {
+          const old = edit;
+          edit = cfg.active;
+          if (!render(+e.target.dataset.tab)) edit = old;
+        }
+      };
+      $('view').oninput = (e) => {
+        if (!page) {
+          lighting();
+          return;
+        }
+        if (e.target.id !== 'edit') {
+          dirty = true;
+          document.querySelector('.bar').style.position = 'sticky';
+          conditions();
+          $('saveHint').textContent = 'Есть несохранённые изменения';
+        }
+      };
+      $('view').onchange = (e) => {
+        if (e.target.id === 'edit') {
+          const before = edit;
+          edit = +e.target.value;
+          if (!render(1)) {
+            edit = before;
+            e.target.value = before;
+          }
+        }
+      };
+      $('view').onclick = (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.id === 'reload') loadStations();
+        if (b.dataset.place != null) {
+          sel = +b.dataset.place;
+          const y = $('places').scrollTop;
+          drawStations();
+          $('places').scrollTop = y;
+        }
+        if (b.dataset.pin != null) {
+          const el = $('pin' + b.dataset.pin),
+            id = stations[sel].id;
+          if (!Array.from(el.options).some((o) => +o.value === id)) el.add(new Option('№ ' + id, id));
+          el.value = id;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          message('Станция выбрана. Сохраните изменения.');
+        }
+      };
+      $('view').onsubmit = async (e) => {
+        e.preventDefault();
+        if (!page || page === 5 || working) return;
+        const candidate = getSettings();
+        working = true;
+        const btn = document.querySelector('.primary');
+        btn.disabled = true;
+        try {
+          await pending;
+          const r = await api('settings', candidate);
+          dirty = false;
+          if (r.restart) {
+            $('notice').innerHTML =
+              '<div class="notice">Сохранено. Часы перезапускаются. Подключитесь к настроенной сети и откройте адрес часов.</div>';
+            window.scrollTo(0, 0);
+            setTimeout(() => location.reload(), 8500);
+            return;
+          }
+          cfg = await api('settings');
+          render(page, true);
+          message('Настройки сохранены');
+        } catch (err) {
+          message(err.message);
+        } finally {
+          working = false;
+          btn.disabled = false;
+        }
+      };
+      async function refresh() {
+        if (document.hidden || working) return;
+        try {
+          state = await api('status');
+          seen = Date.now();
+          update();
+        } catch (e) {
+          $('network').className = 'warn';
+          $('network').textContent = 'Нет связи с часами';
+        }
+      }
+      async function init() {
+        try {
+          cfg = await api('settings');
+          state = await api('status');
+          seen = Date.now();
+          edit = cfg.active;
+          if (state.network === 'ap')
+            $('notice').innerHTML =
+              '<div class="notice">Укажите свою сеть Wi-Fi и пароль администратора. Часы перезапустятся после сохранения.</div>';
+          render(state.network === 'ap' ? 4 : 0);
+          setInterval(refresh, 5000);
+          setInterval(clockFace, 250);
+        } catch (e) {
+          $('view').textContent = 'Не удалось загрузить часы. ' + e.message + ' Обновите страницу.';
+        }
+      }
+      init();
+    </script>
+  </body>
+</html>

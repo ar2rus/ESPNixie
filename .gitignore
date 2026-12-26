@@ -1,0 +1,9 @@
+build/
+.cache/
+.DS_Store
+src/EspNixie/Credentials.h
+src/EspNixie/Ui.generated.h
+*.local.json
+*.pem
+*.key
+node_modules/

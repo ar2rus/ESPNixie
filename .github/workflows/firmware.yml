@@ -1,0 +1,44 @@
+name: Build ESPNixie
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  esp8266:
+    runs-on: ubuntu-latest
+    env:
+      ARDUINO_DIRECTORIES_USER: ${{ github.workspace }}/build/arduino
+      INDEX: https://arduino.esp8266.com/stable/package_esp8266com_index.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: 1.3.1
+      - name: Install ESP8266 and pinned libraries
+        run: |
+          arduino-cli core update-index --additional-urls "$INDEX"
+          arduino-cli core install esp8266:esp8266@3.1.2 --additional-urls "$INDEX"
+          bash scripts/deps.sh
+      - name: Test parsing, display logic, settings and UI
+        run: bash scripts/test.sh
+      - name: Build firmware and check OTA budget
+        run: bash scripts/build.sh
+      - name: Pack hardware
+        run: zip -q -r build/ESPNixie-hardware.zip box pcb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ESPNixie-esp8266-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            build/ESPNixie.bin
+            build/ESPNixie.bin.gz
+            build/ESPNixie-demo.html
+            build/ESPNixie-hardware.zip
+            build/SHA256SUMS
+            README.md
+            docs/*.md
+            LICENSE

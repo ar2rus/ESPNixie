@@ -1,0 +1,784 @@
+#include <Arduino.h>
+#include <ESP8266WiFi.h>
+#include <ESP8266WebServer.h>
+#include <ArduinoOTA.h>
+#include <DNSServer.h>
+#include <EEPROM.h>
+#include <Adafruit_NeoPixel.h>
+#include <coredecls.h>
+#include <sys/time.h>
+#include <TZ.h>
+#include "Clock.h"
+#include "Control.h"
+#include "Sources.h"
+#include "HistoryObservation.h"
+#include "Ui.generated.h"
+
+// Locate EEPROM and the OTA staging area using the flash JEDEC capacity.
+// The UI is built into the image, so no filesystem partition is required.
+#if FLASH_MAP_SUPPORT
+FLASH_MAP_SETUP_CONFIG(FLASH_MAP_NO_FS)
+#endif
+
+Settings config;
+namespace {
+ESP8266WebServer web(80);
+DNSServer dnsServer;
+Adafruit_NeoPixel strip(6, 5, NEO_GRB + NEO_KHZ800);
+HistoryObservation history;
+enum Network { Joining, Online, Portal };
+Network net = Joining;
+uint32_t networkSince, apCode, saveAt;
+char apName[24];
+bool restartPending, otaRunning;
+uint32_t lastSync, dirtyAt;
+bool dirty, saveFailed;
+void changed() {
+  publishChanges();
+  dirty = true;
+  dirtyAt = millis();
+}
+const char *zoneRule() {
+  switch (config.zone) {
+  case 14:
+    return TZ_Europe_London;
+  case 15:
+    return TZ_Europe_Berlin;
+  case 16:
+    return TZ_America_New_York;
+  case 17:
+    return TZ_America_Chicago;
+  case 18:
+    return TZ_America_Denver;
+  case 19:
+    return TZ_America_Los_Angeles;
+  default:
+    return TZ_Etc_UTC;
+  }
+}
+int offsetMinutes(time_t now) {
+  if (!config.zone)
+    return config.utc;
+  if (config.zone < 14)
+    return config.zone == 1 ? 0 : 60 * config.zone;
+  tm local{}, utc{};
+  localtime_r(&now, &local);
+  gmtime_r(&now, &utc);
+  int delta = (local.tm_hour - utc.tm_hour) * 60 + local.tm_min - utc.tm_min;
+  if (delta > 720)
+    delta -= 1440;
+  if (delta < -720)
+    delta += 1440;
+  return delta;
+}
+uint32_t localEpoch() {
+  time_t now = time(nullptr);
+  return uint32_t(now + offsetMinutes(now) * 60);
+}
+
+uint32_t checksum(const Settings &s) { return crc32(&s, offsetof(Settings, checksum)); }
+void loadSettings() {
+  EEPROM.begin(sizeof config);
+  restoreSettings(config, EEPROM.getConstDataPtr(), sizeof config,
+                  [](const uint8_t *data, size_t n) { return crc32(data, n); });
+  EEPROM.end();
+}
+bool persist(Settings &s) {
+  s.checksum = checksum(s);
+  EEPROM.begin(sizeof s);
+  EEPROM.put(0, s);
+  return EEPROM.end();
+}
+bool flushState() {
+  if (!dirty)
+    return true;
+  saveFailed = !persist(config);
+  dirty = saveFailed;
+  dirtyAt = millis();
+  return !saveFailed;
+}
+void startPortal() {
+  WiFi.disconnect();
+  WiFi.mode(WIFI_AP);
+  apCode = 100000 + os_random() % 900000;
+  char password[10];
+  snprintf(password, sizeof password, "NX%06u", apCode);
+  snprintf(apName, sizeof apName, "ESPNixie-%06X", ESP.getChipId());
+  WiFi.softAP(apName, password);
+  dnsServer.start(53, "*", WiFi.softAPIP());
+  net = Portal;
+  networkSince = millis();
+}
+void join() {
+  if (!*config.ssid) {
+    startPortal();
+    return;
+  }
+  dnsServer.stop();
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  WiFi.hostname("esp-nixie");
+  if (config.dhcp)
+    WiFi.config(0U, 0U, 0U);
+  else {
+    IPAddress ip, gw, mask, dns;
+    ip.fromString(config.ip);
+    gw.fromString(config.gateway);
+    mask.fromString(config.mask);
+    dns.fromString(config.dns);
+    if (!WiFi.config(ip, gw, mask, dns)) {
+      startPortal();
+      return;
+    }
+  }
+  WiFi.begin(config.ssid, config.pass);
+  net = Joining;
+  networkSince = millis();
+}
+void networkTick() {
+  const uint32_t now = millis();
+  if (net == Portal) {
+    dnsServer.processNextRequest();
+    if (*config.ssid && !restartPending && due(now, networkSince, 900000))
+      join();
+  } else if (net == Joining) {
+    if (WiFi.status() == WL_CONNECTED) {
+      net = Online;
+      configTime(zoneRule(), config.ntp, "time.nist.gov");
+      if (*config.ota) {
+        ArduinoOTA.begin();
+        otaRunning = true;
+      }
+    } else if (due(now, networkSince, 60000))
+      startPortal();
+  } else if (WiFi.status() != WL_CONNECTED) {
+    if (otaRunning) {
+      ArduinoOTA.end();
+      otaRunning = false;
+    }
+    join();
+  }
+}
+
+struct Watch {
+  bool running = false, paused = false;
+  uint32_t start = 0, held = 0;
+  uint32_t elapsed(uint32_t now) const { return paused ? held : now - start; }
+  void toggle(uint32_t now) {
+    if (paused)
+      start = now - held;
+    else
+      held = elapsed(now);
+    paused = !paused;
+  }
+} watch;
+enum Action { Automatic = -1, Number = channels + 1, Alarm, Stopwatch, Countdown };
+int manual = Automatic, screen = 0, cursor = 0;
+uint32_t since, manualSince, duration, number;
+uint8_t width;
+void command(int what, uint32_t ms) {
+  publishChanges();
+  manual = what;
+  duration = ms;
+  manualSince = millis();
+  if (what != Stopwatch)
+    watch.running = false;
+  if (what == Automatic) {
+    cursor = screen = 0;
+    since = manualSince;
+  }
+}
+void backlight(const Profile &p, uint8_t negative, bool alarm, uint32_t now) {
+  static uint32_t prev[6];
+  uint32_t color = p.light ? p.color : 0;
+  if (alarm)
+    color = strip.ColorHSV(uint16_t(now * 18));
+  bool refresh = false;
+  for (unsigned i = 0; i < 6; i++) {
+    bool sign = (negative & (1 << i)) != 0;
+    uint32_t rgb = sign ? p.minus : color;
+    uint32_t level = sign ? max(40, int(p.brightness)) : p.brightness;
+    auto scale = [level](uint32_t c) { return ((c & 255) * level + 127) / 255; };
+    uint32_t result = (scale(rgb >> 16) << 16) | (scale(rgb >> 8) << 8) | scale(rgb);
+    if (prev[i] != result) {
+      prev[i] = result;
+      strip.setPixelColor(5 - i, result);
+      refresh = true;
+    }
+  }
+  if (!refresh)
+    return;
+  strip.show();
+}
+void render() {
+  static uint32_t last;
+  uint32_t now = millis();
+  if (!due(now, last, 50))
+    return;
+  last = now;
+  const auto &p = config.modes[config.active];
+  if (net == Portal && (!validTime(time(nullptr)) || (now - networkSince) % 30000 < 6000)) {
+    tubes::show(tubes::digits(apCode, 6));
+    backlight(p, false, false, now);
+    return;
+  }
+  if (manual != Automatic && duration && due(now, manualSince, duration)) {
+    if (manual == Countdown)
+      command(Alarm, 15000);
+    else
+      command(Automatic, 0);
+  }
+  bool clockOK = validTime(time(nullptr));
+  auto available = [clockOK](int id) { return id ? readings[id - 1].valid : clockOK; };
+  if (manual == Automatic) {
+    if (!available(screen) || due(now, since, p.seconds[screen] * 1000UL)) {
+      if (screen)
+        screen = 0;
+      else {
+        for (int n = 0; n < channels; n++) {
+          cursor = cursor % channels + 1;
+          if (p.seconds[cursor] && available(cursor)) {
+            screen = cursor;
+            break;
+          }
+        }
+      }
+      since = now;
+    }
+  }
+  int id = manual == Automatic ? screen : manual;
+  uint8_t negative = 0;
+  if (id == Number)
+    tubes::show(tubes::digits(number, width));
+  else if (id == Countdown) {
+    unsigned sec = (duration - (now - manualSince) + 999) / 1000;
+    tubes::show(tubes::digits((sec / 3600) * 10000 + (sec / 60 % 60) * 100 + sec % 60, 6, 0, 0x14));
+  } else if (id == Stopwatch) {
+    uint32_t ms = watch.elapsed(now);
+    tubes::show(tubes::digits((ms / 60000 % 100) * 1000 + (ms / 1000 % 60) * 10 + ms / 100 % 10, 5, 1, 0x14));
+  } else if (id >= 1 && id <= channels && available(id)) {
+    float v = readings[id - 1].value;
+    auto frame = tubes::number(v, id > 4 ? config.feeds[id - 5].decimals : (id == 2 ? 0 : 1), id <= 4);
+    if (v < 0)
+      negative = tubes::occupied(frame);
+    tubes::show(frame);
+  } else if (clockOK) {
+    timeval tv;
+    gettimeofday(&tv, nullptr);
+    tubes::clock((tv.tv_sec + offsetMinutes(tv.tv_sec) * 60) % 86400, 1000000 - tv.tv_usec, p.blink);
+  } else
+    tubes::show({});
+  backlight(p, negative, id == Alarm, now);
+}
+
+void json(JsonDocument &doc) {
+  String out;
+  size_t len = measureJson(doc);
+  if (doc.overflowed() || !out.reserve(len + 1) || serializeJson(doc, out) != len) {
+    web.send(503);
+    return;
+  }
+  web.send(200, "application/json", out);
+}
+void status() {
+  uint32_t now = millis();
+  JsonDocument d;
+  d["network"] = net == Portal ? "ap" : net == Online ? "online" : "joining";
+  d["ip"] = (net == Portal ? WiFi.softAPIP() : WiFi.localIP()).toString();
+  d["rssi"] = WiFi.RSSI();
+  d["heap"] = ESP.getFreeHeap();
+  d["block"] = ESP.getMaxFreeBlockSize();
+  d["uptime"] = now / 1000;
+  d["epoch"] = validTime(time(nullptr)) ? time(nullptr) : 0;
+  d["utc"] = offsetMinutes(time(nullptr));
+  d["sync"] = lastSync;
+  d["flash"] = ESP.getFlashChipRealSize();
+  d["flashId"] = ESP.getFlashChipId();
+  d["chip"] = ESP.getChipId();
+  d["cpu"] = ESP.getCpuFreqMHz();
+  d["sketch"] = ESP.getSketchSize();
+  d["otaSpace"] = ESP.getFreeSketchSpace();
+  d["peak"] = tubes::peakUs();
+  d["late"] = tubes::lateCount();
+  d["dirty"] = dirty;
+  d["saveError"] = saveFailed;
+  const auto &activeProfile = config.modes[config.active];
+  d["light"] = activeProfile.light;
+  d["brightness"] = activeProfile.brightness;
+  d["color"] = activeProfile.color;
+  d["minus"] = activeProfile.minus;
+  d["zone"] = config.zone;
+  d["active"] = config.active;
+  d["screen"] = manual == Automatic ? screen : manual;
+  d["probe"] = probeFound;
+  d["broker"] = brokerConnected;
+  d["reason"] = brokerCode;
+  d["invalid"] = invalidMessages;
+  d["subErrors"] = badSubscriptions;
+  d["http"] = httpCode;
+  d["api"] = apiCode;
+  d["duration"] = pollDuration;
+  d["bytes"] = pollBytes;
+  d["pollPeak"] = pollGap;
+  d["pollLate"] = pollLate;
+  if (polled)
+    d["pollAge"] = (now - lastPoll) / 1000;
+  if (gotWeather)
+    d["goodAge"] = (now - lastGood) / 1000;
+  d["stations"] = weather.count;
+  auto list = d["values"].to<JsonArray>();
+  for (int i = 0; i < channels; i++) {
+    auto o = list.add<JsonObject>();
+    if (readings[i].valid) {
+      o["v"] = readings[i].value;
+      o["age"] = readings[i].age(now);
+    }
+    if (i < 3 && selected[i] >= 0)
+      o["station"] = weather.list[selected[i]].id;
+  }
+  json(d);
+}
+void stations() {
+  JsonDocument d;
+  auto arr = d.to<JsonArray>();
+  for (int i = 0; i < weather.count; i++) {
+    const auto &st = weather.list[i];
+    auto o = arr.add<JsonObject>();
+    o["id"] = st.id;
+    o["name"] = st.name;
+    o["lat"] = st.lat;
+    o["lon"] = st.lon;
+    o["km"] = st.distance;
+    auto values = o["values"].to<JsonArray>();
+    for (int type = 0; type < 3; type++) {
+      const auto &reading = selected[type] == i ? readings[type] : st.values[type];
+      auto v = values.add<JsonObject>();
+      if (reading.valid) {
+        v["v"] = reading.value;
+        v["age"] = reading.age(millis());
+      }
+    }
+  }
+  json(d);
+}
+void lighting() {
+  JsonDocument d;
+  if (restartPending || web.arg("plain").length() > 160 || deserializeJson(d, web.arg("plain")) ||
+      !d["active"].is<uint8_t>() || d["active"].as<int>() >= profiles || !d["brightness"].is<uint8_t>() ||
+      !d["light"].is<bool>() || !d["minus"].is<uint32_t>() || !d["minus"].as<uint32_t>() ||
+      d["minus"].as<uint32_t>() > 0xffffff || !d["color"].is<uint32_t>() ||
+      d["color"].as<uint32_t>() > 0xffffff) {
+    web.send(400);
+    return;
+  }
+  if (config.active != d["active"].as<int>())
+    command(Automatic, 0);
+  config.active = d["active"];
+  auto &p = config.modes[config.active];
+  p.light = d["light"];
+  p.color = d["color"];
+  p.minus = d["minus"];
+  p.brightness = d["brightness"];
+  changed();
+  web.send(200, "application/json", "{}");
+}
+void save() {
+  if (restartPending) {
+    web.send(409);
+    return;
+  }
+  if (web.arg("plain").length() > 6144 || ESP.getFreeHeap() < 14500) {
+    web.send(413);
+    return;
+  }
+  JsonDocument d;
+  std::unique_ptr<Settings> next(new (std::nothrow) Settings(config));
+  if (!next || deserializeJson(d, web.arg("plain"), DeserializationOption::NestingLimit(6)) ||
+      !settingsJson(d, *next, false)) {
+    web.send(400);
+    return;
+  }
+  // Wi-Fi, service credentials and MQTT subscriptions require a clean reconnect.
+  bool reboot = memcmp(&config, next.get(), offsetof(Settings, utc)) != 0 ||
+                memcmp(&config.mqtt, &next->mqtt, offsetof(Settings, active) - offsetof(Settings, mqtt)) != 0;
+  bool locationChanged = config.lat != next->lat || config.lon != next->lon ||
+                         config.radius != next->radius || config.limit != next->limit ||
+                         strcmp(config.key, next->key);
+  if (!persist(*next)) {
+    web.send(500);
+    return;
+  }
+  dirty = saveFailed = false;
+  if (reboot) {
+    restartPending = true;
+    saveAt = millis();
+  } else {
+    config = *next;
+    setTZ(zoneRule());
+    if (locationChanged || !config.weather) {
+      weather.count = weather.sampleCount = 0;
+      gotWeather = false;
+    }
+    selectWeather(millis());
+    command(Automatic, 0);
+  }
+  web.send(200, "application/json", reboot ? "{\"restart\":true}" : "{\"restart\":false}");
+}
+bool integer(const String &s, unsigned limit, unsigned &v) {
+  v = 0;
+  if (!s.length() || s.length() > 8)
+    return false;
+  for (char c : s) {
+    if (c < '0' || c > '9')
+      return false;
+    v = v * 10 + c - '0';
+    if (v > limit)
+      return false;
+  }
+  return true;
+}
+void legacy(const String &uri) {
+  unsigned n;
+  auto &p = config.modes[config.active];
+  if (uri == "/clock")
+    command(0, 10000);
+  else if (uri == "/alarm")
+    command(Alarm, 15000);
+  else if (uri == "/reboot") {
+    if (!flushState()) {
+      web.send(500);
+      return;
+    }
+    restartPending = true;
+    saveAt = millis();
+  } else if (uri == "/number") {
+    String value = web.arg("v");
+    if (value.length() > 6)
+      value = value.substring(value.length() - 6);
+    if (!integer(value, 999999, n)) {
+      web.send(400);
+      return;
+    }
+    number = n;
+    width = value.length();
+    command(Number, 5000);
+  } else if (uri == "/tz") {
+    String tz = web.arg("tz");
+    bool minus = tz.startsWith("-");
+    if (!integer(minus ? tz.substring(1) : tz, minus ? 12 : 14, n)) {
+      web.send(400);
+      return;
+    }
+    config.zone = 0;
+    setTZ(zoneRule());
+    config.utc = (minus ? -60 : 60) * int(n);
+    changed();
+  } else if (uri == "/led") {
+    if (!web.args())
+      p.light = !p.light;
+    else {
+      if (web.hasArg("up"))
+        p.brightness = min(255, int(p.brightness) + 10);
+      else if (web.hasArg("down"))
+        p.brightness = max(0, int(p.brightness) - 10);
+      else if (integer(web.arg("brightness"), 255, n))
+        p.brightness = n;
+      else {
+        web.send(400);
+        return;
+      }
+      p.light = true;
+    }
+    changed();
+  } else if (uri == "/stopwatch") {
+    if (!web.args() || web.hasArg("start")) {
+      watch = {true, false, millis(), 0};
+      command(Stopwatch, 0);
+    } else if (watch.running && web.hasArg("pause"))
+      watch.toggle(millis());
+    else if (watch.running && web.hasArg("stop")) {
+      if (!watch.paused)
+        watch.toggle(millis());
+      watch.running = false;
+      command(Stopwatch, 5000);
+    } else {
+      web.send(400);
+      return;
+    }
+  } else {
+    web.send(404);
+    return;
+  }
+  web.send(200);
+}
+void handleWeb() {
+  String uri = web.uri();
+  web.sendHeader("Cache-Control", "no-store");
+  if (net == Portal && uri != "/" && !uri.startsWith("/api/")) {
+    web.sendHeader("Location", "http://192.168.4.1/");
+    web.send(302);
+    return;
+  }
+  if (*config.admin && !web.authenticate("admin", config.admin)) {
+    web.requestAuthentication(BASIC_AUTH, "ESPNixie");
+    return;
+  }
+  if (web.method() == HTTP_POST) {
+    if (web.header("X-Nixie") != "1") {
+      web.send(403);
+      return;
+    }
+    if (uri == "/api/control") {
+      JsonDocument d;
+      if (web.arg("plain").length() > 160 || deserializeJson(d, web.arg("plain")) ||
+          !control::run(d["cmd"] | "", d["value"] | ""))
+        web.send(400);
+      else
+        web.send(200, "application/json", "{}");
+      return;
+    }
+    if (uri == "/api/settings") {
+      save();
+      return;
+    }
+    if (uri == "/api/light") {
+      lighting();
+      return;
+    }
+    web.send(404);
+    return;
+  }
+  if (web.header("Sec-Fetch-Site") == "cross-site" && uri != "/") {
+    web.send(403);
+    return;
+  }
+  if (web.method() != HTTP_GET) {
+    web.send(405);
+    return;
+  }
+  if (uri == "/") {
+    web.sendHeader("Content-Encoding", "gzip");
+    web.send_P(200, PSTR("text/html; charset=utf-8"), (const char *)UI, sizeof UI);
+    return;
+  }
+  if (uri == "/api/settings") {
+    JsonDocument d;
+    settingsJson(d, config, true);
+    json(d);
+    return;
+  }
+  if (uri == "/api/status" || uri == "/narodmon_e" || uri == "/error") {
+    status();
+    return;
+  }
+  if (uri == "/api/stations" || uri == "/narodmon_r") {
+    stations();
+    return;
+  }
+  if (uri == "/heap") {
+    web.send(200, "text/plain", String(ESP.getFreeHeap()));
+    return;
+  }
+  if (uri == "/time") {
+    web.send(200, "text/plain", String(localEpoch()));
+    return;
+  }
+  if (uri == "/history") {
+    unsigned h = 0;
+    if (web.hasArg("hour") && !integer(web.arg("hour"), 167, h)) {
+      web.send(400);
+      return;
+    }
+    uint32_t t = localEpoch();
+    uint16_t val = web.hasArg("hour") ? history.getHourValue(t - h * 3600) : history.getDayValue(t);
+    web.send(200, "text/plain", String(t) + ": " + String(val));
+    return;
+  }
+  for (int i = 0; i < 4; i++) {
+    String mode = "/";
+    mode += "thpi"[i];
+    if (uri == mode + "_value") {
+      web.send(200, "text/plain", readings[i].valid ? String(readings[i].value, 1) : String());
+      return;
+    }
+    if (uri == mode) {
+      command(i + 1, 10000);
+      web.send(200);
+      return;
+    }
+  }
+  if (restartPending) {
+    web.send(409);
+    return;
+  }
+  legacy(uri);
+}
+} // namespace
+namespace control {
+bool run(const char *name, const char *value) {
+  if (restartPending || !*value || strlen(value) > 32)
+    return false;
+  auto is = [name](const char *s) { return !strcmp(s, name); };
+  auto eq = [value](const char *s) { return !strcmp(s, value); };
+  auto &p = config.modes[config.active];
+  unsigned n;
+  uint32_t rgb;
+  if (is("mode")) {
+    if (eq("auto")) {
+      command(Automatic, 0);
+      return true;
+    }
+    for (int id = 0; id <= channels; id++)
+      if (eq(mode(id))) {
+        if (id && !readings[id - 1].valid)
+          return false;
+        command(id, 0);
+        return true;
+      }
+    return false;
+  }
+  if (is("alarm") && (eq("on") || eq("off"))) {
+    if (eq("on"))
+      command(Alarm, 15000);
+    else if (manual == Alarm)
+      command(Automatic, 0);
+    return true;
+  }
+  if (is("timer") && control::number(value, 86400, n)) {
+    if (n)
+      command(Countdown, n * 1000u);
+    else if (manual == Countdown)
+      command(Automatic, 0);
+    return true;
+  }
+  if (is("number") && strlen(value) <= 6 && control::number(value, 999999, n)) {
+    ::number = n;
+    width = strlen(value);
+    command(Number, 5000);
+    return true;
+  }
+  if (is("stopwatch")) {
+    if (eq("start")) {
+      watch = {true, false, millis(), 0};
+      command(Stopwatch, 0);
+    } else if (watch.running && (eq("pause") || eq("resume"))) {
+      if (watch.paused != eq("pause"))
+        watch.toggle(millis());
+    } else if (watch.running && eq("stop")) {
+      if (!watch.paused)
+        watch.toggle(millis());
+      watch.running = false;
+      command(Stopwatch, 5000);
+    } else
+      return false;
+    return true;
+  }
+  if (is("reboot") && config.remoteReboot && eq("restart") && flushState()) {
+    restartPending = true;
+    saveAt = millis();
+    return true;
+  }
+  if (is("profile") && control::number(value, profiles, n) && n) {
+    config.active = n - 1;
+    command(Automatic, 0);
+  } else if (is("light") && (eq("on") || eq("off") || eq("toggle"))) {
+    p.light = eq("toggle") ? !p.light : eq("on");
+  } else if (is("brightness") && control::number(value, 255, n)) {
+    p.brightness = n;
+    p.light = n > 0;
+  } else if (is("color") && color(value, rgb))
+    p.color = rgb;
+  else if (is("minus") && color(value, rgb) && rgb)
+    p.minus = rgb;
+  else if (is("zone") && control::number(value, 19, n)) {
+    config.zone = n;
+    setTZ(zoneRule());
+  } else if (is("tz") && control::number(value + (*value == '-'), *value == '-' ? 720 : 840, n)) {
+    config.zone = 0;
+    config.utc = int(n) * (*value == '-' ? -1 : 1);
+    setTZ(zoneRule());
+  } else
+    return false;
+  changed();
+  return true;
+}
+void state(JsonDocument &d) {
+  const auto &p = config.modes[config.active];
+  d["profile"] = config.active + 1;
+  d["name"] = p.name;
+  d["mode"] = mode(manual);
+  d["screen"] = mode(manual == Automatic ? screen : manual);
+  d["light"] = p.light;
+  d["brightness"] = p.brightness;
+  char hex[8];
+  snprintf(hex, sizeof hex, "#%06X", p.color);
+  d["color"] = hex;
+  snprintf(hex, sizeof hex, "#%06X", p.minus);
+  d["minus"] = hex;
+  d["zone"] = config.zone;
+  d["utcMinutes"] = offsetMinutes(time(nullptr));
+  d["synced"] = validTime(time(nullptr));
+  d["uptime"] = millis() / 1000;
+  d["rssi"] = WiFi.RSSI();
+  d["paused"] = watch.running && watch.paused;
+  if (manual == Countdown) {
+    uint32_t elapsed = millis() - manualSince;
+    d["remaining"] = elapsed < duration ? (duration - elapsed + 999) / 1000 : 0;
+  }
+  for (int i = 0; i < channels; i++) {
+    if (readings[i].valid)
+      d[mode(i + 1)] = readings[i].value;
+    else
+      d[mode(i + 1)] = nullptr;
+  }
+}
+} // namespace control
+void clockSetup() {
+  tubes::begin();
+  strip.begin();
+  strip.clear();
+  strip.show();
+  WiFi.persistent(false);
+  loadSettings();
+  if (!*config.base)
+    snprintf(config.base, sizeof config.base, "home/espnixie-%06X", ESP.getChipId());
+  settimeofday_cb([](bool fromSNTP) {
+    if (fromSNTP)
+      lastSync = time(nullptr);
+  });
+  join();
+  sourcesBegin();
+  if (*config.ota) {
+    ArduinoOTA.setHostname("esp-nixie");
+    ArduinoOTA.setPassword(config.ota);
+    ArduinoOTA.onStart([]() { flushState(); });
+    ArduinoOTA.onProgress([](unsigned done, unsigned total) {
+      if (total)
+        tubes::show(tubes::digits(done * 100UL / total, 1));
+    });
+    ArduinoOTA.onEnd([]() { tubes::show({}); });
+  }
+  web.collectHeaders("X-Nixie", "Sec-Fetch-Site");
+  web.onNotFound(handleWeb);
+  web.begin();
+}
+void clockLoop() {
+  if (dirty && !restartPending && due(millis(), dirtyAt, saveFailed ? 30000 : 2000))
+    flushState();
+  if (restartPending && due(millis(), saveAt, 1500))
+    ESP.restart();
+  networkTick();
+  render();
+  web.handleClient();
+  if (otaRunning && !restartPending)
+    ArduinoOTA.handle();
+  if (!restartPending)
+    sourcesTick(net == Online);
+  static uint32_t sampled;
+  if (readings[2].valid && validTime(time(nullptr)) && due(millis(), sampled, 300000)) {
+    sampled = millis();
+    history.addNextValue(localEpoch(), lroundf(readings[2].value * 10));
+  }
+  yield();
+}
