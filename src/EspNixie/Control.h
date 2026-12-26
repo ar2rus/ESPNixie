@@ -22,6 +22,30 @@ inline bool number(const char *text, unsigned limit, unsigned &value) {
   }
   return true;
 }
+inline bool alarmDue(const Settings &cfg, uint32_t epoch, int offset, int &lastDay) {
+  const uint32_t wall = epoch + offset * 60;
+  int day = wall / 86400;
+  if (!cfg.alarmEnabled || day == lastDay ||
+      wall / 60 % 1440 != unsigned(cfg.alarmHour * 60 + cfg.alarmMinute))
+    return false;
+  lastDay = day;
+  return true;
+}
+inline bool schedule(Settings &cfg, const char *s) {
+  if (!strcmp(s, "off")) {
+    cfg.alarmEnabled = false;
+    return true;
+  }
+  if (strlen(s) != 5 || s[2] != ':' || strspn(s, "0123456789") != 2 || strspn(s + 3, "0123456789") != 2)
+    return false;
+  unsigned h = (s[0] - '0') * 10 + s[1] - '0', m = (s[3] - '0') * 10 + s[4] - '0';
+  if (h > 23 || m > 59)
+    return false;
+  cfg.alarmHour = h;
+  cfg.alarmMinute = m;
+  cfg.alarmEnabled = true;
+  return true;
+}
 inline bool color(const char *s, uint32_t &result) {
   if (*s == '#')
     ++s;

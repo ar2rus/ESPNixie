@@ -217,7 +217,7 @@ void backlight(const Profile &p, uint8_t negative, bool alarm, uint32_t now) {
   for (unsigned i = 0; i < 6; i++) {
     bool sign = (negative & (1 << i)) != 0;
     uint32_t rgb = sign ? p.minus : color;
-    uint32_t level = sign ? max(40, int(p.brightness)) : p.brightness;
+    uint32_t level = sign || alarm ? max(40, int(p.brightness)) : p.brightness;
     auto scale = [level](uint32_t c) { return ((c & 255) * level + 127) / 255; };
     uint32_t result = (scale(rgb >> 16) << 16) | (scale(rgb >> 8) << 8) | scale(rgb);
     if (prev[i] != result) {
@@ -230,16 +230,31 @@ void backlight(const Profile &p, uint8_t negative, bool alarm, uint32_t now) {
     return;
   strip.show();
 }
+bool dailySignal;
+uint32_t signalSince;
+void dailyTick(uint32_t now) {
+  static int lastDay = -1;
+  if (dailySignal && (due(now, signalSince, 15000) || !config.alarmEnabled))
+    dailySignal = false;
+  time_t t = time(nullptr);
+  if (!config.alarmEnabled || !validTime(t))
+    return;
+  if (control::alarmDue(config, uint32_t(t), offsetMinutes(t), lastDay)) {
+    signalSince = now;
+    dailySignal = true;
+  }
+}
 void render() {
   static uint32_t last;
   uint32_t now = millis();
   if (!due(now, last, 50))
     return;
   last = now;
+  dailyTick(now);
   const auto &p = config.modes[config.active];
   if (net == Portal &&
       (!validTime(time(nullptr)) || (!WiFi.softAPgetStationNum() && (now - networkSince) % 30000 < 6000))) {
-    tubes::show(tubes::digits(apCode, 6));
+    tubes::show(tubes::digits(apCode, 6), -2);
     backlight(p, false, false, now);
     return;
   }
@@ -263,26 +278,27 @@ void render() {
   int id = manual == Automatic ? screen : manual;
   uint8_t negative = 0;
   if (id == Number)
-    tubes::show(tubes::digits(number, width));
+    tubes::show(tubes::digits(number, width), id);
   else if (id == Countdown) {
     unsigned sec = (duration - (now - manualSince) + 999) / 1000;
-    tubes::show(tubes::digits((sec / 3600) * 10000 + (sec / 60 % 60) * 100 + sec % 60, 6, 0, 0x14));
+    tubes::show(tubes::digits((sec / 3600) * 10000 + (sec / 60 % 60) * 100 + sec % 60, 6, 0, 0x14), id);
   } else if (id == Stopwatch) {
     uint32_t ms = watch.elapsed(now);
-    tubes::show(tubes::digits((ms / 60000 % 100) * 1000 + (ms / 1000 % 60) * 10 + ms / 100 % 10, 5, 1, 0x14));
+    tubes::show(tubes::digits((ms / 60000 % 100) * 1000 + (ms / 1000 % 60) * 10 + ms / 100 % 10, 5, 1, 0x14),
+                id);
   } else if (id >= 1 && id <= channels && available(id)) {
     float v = readings[id - 1].value;
     auto frame = tubes::number(v, id > 4 ? config.feeds[id - 5].decimals : (id == 2 ? 0 : 1), id <= 4);
     if (v < 0)
       negative = tubes::occupied(frame);
-    tubes::show(frame);
+    tubes::show(frame, id, negative);
   } else if (clockOK) {
     timeval tv;
     gettimeofday(&tv, nullptr);
     tubes::clock((tv.tv_sec + offsetMinutes(tv.tv_sec) * 60) % 86400, 1000000 - tv.tv_usec, p.blink);
   } else
     tubes::show({});
-  backlight(p, negative, id == Alarm, now);
+  backlight(p, negative, dailySignal || id == Alarm, now);
 }
 
 void json(JsonDocument &doc) {
@@ -293,6 +309,23 @@ void json(JsonDocument &doc) {
     return;
   }
   web.send(200, "application/json", out);
+}
+void displayStatus() {
+  auto frame = tubes::snapshot();
+  JsonDocument d;
+  char digits[7] = "      ";
+  d["dots"] = frame.screen >= 0 ? tubes::decode(frame.frame, digits) : 0;
+  d["digits"] = digits;
+  d["screen"] = int(frame.screen);
+  d["negative"] = frame.negative != 0;
+  d["mode"] = control::mode(manual);
+  d["paused"] = watch.paused;
+  d["running"] = watch.running;
+  d["signal"] = dailySignal || manual == Alarm;
+  d["alarmEnabled"] = config.alarmEnabled;
+  d["alarmHour"] = config.alarmHour;
+  d["alarmMinute"] = config.alarmMinute;
+  json(d);
 }
 void status() {
   uint32_t now = millis();
@@ -604,7 +637,7 @@ void handleWeb() {
     web.send(302);
     return;
   }
-  if (*config.admin && !web.authenticate("admin", config.admin)) {
+  if (config.adminEnabled && *config.admin && !web.authenticate("admin", config.admin)) {
     web.requestAuthentication(BASIC_AUTH, "ESPNixie");
     return;
   }
@@ -648,6 +681,10 @@ void handleWeb() {
   if (uri == "/") {
     web.sendHeader("Content-Encoding", "gzip");
     web.send_P(200, PSTR("text/html; charset=utf-8"), (const char *)UI, sizeof UI);
+    return;
+  }
+  if (uri == "/api/display") {
+    displayStatus();
     return;
   }
   if (uri == "/api/settings") {
@@ -730,11 +767,18 @@ bool run(const char *name, const char *value) {
       }
     return false;
   }
+  if (is("schedule") && schedule(config, value)) {
+    changed();
+    return true;
+  }
   if (is("alarm") && (eq("on") || eq("off"))) {
     if (eq("on"))
       command(Alarm, 15000);
-    else if (manual == Alarm)
-      command(Automatic, 0);
+    else {
+      dailySignal = false;
+      if (manual == Alarm)
+        command(Automatic, 0);
+    }
     return true;
   }
   if (is("timer") && control::number(value, 86400, n)) {
@@ -797,6 +841,9 @@ bool run(const char *name, const char *value) {
 }
 void state(JsonDocument &d) {
   const auto &p = config.modes[config.active];
+  d["alarmEnabled"] = config.alarmEnabled;
+  d["alarmHour"] = config.alarmHour;
+  d["alarmMinute"] = config.alarmMinute;
   d["profile"] = config.active + 1;
   d["name"] = p.name;
   d["mode"] = mode(manual);

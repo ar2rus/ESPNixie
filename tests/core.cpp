@@ -287,6 +287,29 @@ int main() {
          boot.modes[1].color == 0x120078 && boot.controlEnabled);
   assert(!boot.sequences[1].steps[0].enabled && boot.sequences[1].steps[0].seconds == 99 &&
          boot.sequences[1].steps[0].source == 8);
+  constexpr size_t v2Length = offsetof(Settings, adminEnabled);
+  static_assert(v2Length == 1700, "v2 layout");
+  uint8_t previous[v2Length + 4];
+  memcpy(previous, stored, v2Length);
+  memcpy(previous, &sequenceVersion, 4);
+  uint32_t previousSum = digest(previous, v2Length);
+  memcpy(previous + v2Length, &previousSum, 4);
+  assert(restoreSettings(boot, previous, sizeof previous, digest));
+  assert(boot.adminEnabled && !boot.alarmEnabled && boot.sequences[1].steps[0].source == 8);
+  assert(control::schedule(boot, "23:59") && boot.alarmEnabled && boot.alarmHour == 23 &&
+         boot.alarmMinute == 59);
+  for (auto bad : {"24:00", "00:60", "7:00", "00:0t", "-1:00", "00:00:00"})
+    assert(!control::schedule(boot, bad));
+  int day = -1;
+  constexpr uint32_t testTime = 20000u * 86400u + 19 * 3600 + 59 * 60;
+  assert(!control::alarmDue(boot, testTime, 0, day));
+  assert(control::alarmDue(boot, testTime, 240, day));
+  assert(!control::alarmDue(boot, testTime + 5, 240, day));
+  assert(control::alarmDue(boot, testTime + 8 * 3600, -240, day) == false);
+  assert(control::alarmDue(boot, testTime + 86400, 240, day));
+  assert(control::schedule(boot, "off") && !boot.alarmEnabled);
+  previous[500] ^= 1;
+  assert(!restoreSettings(boot, previous, sizeof previous, digest));
   constexpr size_t oldLength = offsetof(Settings, sequences);
   uint8_t old[oldLength + 4];
   memcpy(old, &s, oldLength);
@@ -333,6 +356,14 @@ int main() {
   assert(tubes::occupied(tubes::number(-8.4f, 1, true)) == 0b000110);
   assert(tubes::occupied(tubes::number(-10.2f, 1, true)) == 0b001110);
   assert(tubes::occupied(tubes::number(-0.2f, 1, true)) == 0b000110);
+  char digits[7];
+  for (unsigned n = 0; n < 10; n++) {
+    auto same = tubes::digits(n * 111111, 6, 0, 0x15);
+    assert(tubes::decode(same, digits) == 0x2a);
+    for (int j = 0; j < 6; j++)
+      assert(digits[j] == '0' + int(n));
+  }
+  assert(tubes::decode(tubes::number(-12.3, 1, true), digits) == 8 && !strcmp(digits, "  123 "));
   auto f = tubes::digits(123456, 6);
   assert(f.slot[0] == 0xa146 && f.slot[1] == 0x2232 && f.slot[2] == 0x8403);
   cout << "Core tests passed" << endl;

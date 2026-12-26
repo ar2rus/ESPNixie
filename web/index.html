@@ -196,7 +196,7 @@
         gap: 17px 20px;
       }
       .metrics {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
         margin: 15px 0 26px;
       }
       .metrics .card {
@@ -259,7 +259,7 @@
         border: 1px solid #68584c;
         box-shadow:
           inset 0 0 3px #ffe2cc4d,
-          0 8px 8px -5px var(--glow);
+          0 8px 8px -5px var(--minusGlow, var(--glow));
         display: grid;
         place-items: center;
       }
@@ -541,47 +541,89 @@
           align-items: stretch;
         }
       }
-      #osm {
-        width: 100%;
-        height: 380px;
-        margin-top: 12px;
-        border: 0;
-        border-radius: 12px;
-        background: #303030;
+      .mapTools {
+        margin: 12px 0;
+        flex-wrap: wrap;
       }
       #radar {
         position: relative;
-        width: 100%;
-        max-width: 385px;
-        margin: 18px auto 0;
-        aspect-ratio: 1;
-        border: 1px solid #54483e;
-        border-radius: 50%;
+        overflow: hidden;
+        height: 410px;
+        border-radius: 14px;
+        touch-action: none;
+        cursor: grab;
+        user-select: none;
         background:
-          linear-gradient(90deg, transparent 49.8%, #53483f 50%, transparent 50.2%),
-          linear-gradient(transparent 49.8%, #53483f 50%, transparent 50.2%),
-          radial-gradient(
-            circle,
-            #ffa65d 0 2%,
-            transparent 2.3% 23%,
-            #574536 23.2%,
-            transparent 23.6% 46%,
-            #574536 46.3%,
-            transparent 46.7%
-          );
+          repeating-linear-gradient(#53483f 0 1px, transparent 1px 42px),
+          repeating-linear-gradient(90deg, #53483f 0 1px, transparent 1px 42px), #242524;
       }
-      #radar button {
+      #radar.picking {
+        cursor: crosshair;
+      }
+      #tiles img {
         position: absolute;
-        scroll-margin-block: 96px;
+        left: 0;
+        top: 0;
+        width: 256px;
+        height: 256px;
+        pointer-events: none;
+      }
+      #markers > * {
+        position: absolute;
         transform: translate(-50%, -50%);
-        font-size: 13px;
-        width: 29px;
-        height: 29px;
-        background: #403a35;
-        color: var(--accent);
-        border: 1px solid #9a6d4a;
         border-radius: 50%;
+      }
+      #markers button {
+        width: 30px;
+        height: 30px;
+        min-height: 0;
+        font-size: 13px;
+        font-weight: bold;
         padding: 0;
+        border: 2px solid white;
+        color: white;
+        background: #2c3437;
+        box-shadow: 0 2px 6px #0006;
+      }
+      #radar .zoom {
+        position: absolute;
+        left: 10px;
+        top: 10px;
+        display: grid;
+        gap: 3px;
+        z-index: 3;
+      }
+      #radar .zoom button {
+        font-size: 20px;
+        padding: 4px 10px;
+        background: #232423;
+      }
+      #radar a {
+        position: absolute;
+        bottom: 0;
+        right: 0;
+        z-index: 3;
+        font-size: 12px;
+        background: white;
+        color: #263945;
+        padding: 4px 6px;
+      }
+      #markers .ring {
+        border: 2px solid #c56424aa;
+        background: #d88b3614;
+        pointer-events: none;
+      }
+      #markers .home {
+        width: 19px;
+        height: 19px;
+        background: #fc7f20;
+        border: 3px solid white;
+        box-shadow: 0 0 0 3px #ff8e3966;
+        z-index: 2;
+        pointer-events: none;
+      }
+      #radar.picking #markers button {
+        pointer-events: none;
       }
       #places {
         overflow: auto;
@@ -602,13 +644,11 @@
         background: #48301f;
         z-index: 1;
       }
-      #radar:before {
-        position: absolute;
-        content: 'С';
-        top: 4px;
-        left: 49%;
-        color: #98928a;
-        font-size: 12px;
+      #radar #markers .active {
+        background: #a74405;
+        color: white;
+        border-color: white;
+        z-index: 1;
       }
       #pick .row {
         flex-wrap: wrap;
@@ -696,6 +736,90 @@
           max-width: 58%;
         }
       }
+      .tube.point b:after {
+        content: '';
+        position: absolute;
+        bottom: 2%;
+        right: -11%;
+        width: 0.09em;
+        height: 0.09em;
+        border-radius: 50%;
+        background: #ffcd95;
+        box-shadow: 0 0 7px #ff8a28;
+      }
+      .feed,
+      .extras {
+        padding-top: 16px;
+        margin-top: 18px;
+        border-top: 1px solid #47403b;
+      }
+      .clear button {
+        border: 0;
+        background: none;
+        color: var(--accent);
+        font-size: 13px;
+        padding: 4px 0;
+      }
+      .actions {
+        margin-top: 16px;
+      }
+      .actions .row {
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      .actions h3 {
+        margin: 12px 0;
+        font-size: 16px;
+      }
+      .actions input,
+      .actions select {
+        width: auto;
+        min-width: 0;
+        max-width: 100%;
+        margin: 0;
+        flex: 1;
+      }
+      .actions input[type='time'] {
+        min-width: 105px;
+        max-width: 160px;
+      }
+      .actions #showNumber {
+        max-width: 115px;
+        letter-spacing: 2px;
+      }
+      .actions small {
+        display: inline-block;
+        margin-top: 6px;
+      }
+      .actions button {
+        padding: 9px 13px;
+      }
+      #liveMode,
+      .feed output {
+        color: var(--accent);
+      }
+      @media (max-width: 480px) {
+        .actions button {
+          padding: 8px;
+          font-size: 14px;
+        }
+        .actions .row {
+          gap: 5px;
+        }
+        .actions input {
+          padding: 6px;
+        }
+        .actions .grid {
+          gap: 5px;
+        }
+        .actions #showNumber {
+          min-width: 102px;
+        }
+        .actions .extras {
+          row-gap: 12px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -761,7 +885,7 @@
         'Лос-Анджелес',
       ];
       const tabs = ['Обзор', 'Профили', 'Narodmon', 'MQTT', 'Сеть и время', 'Диагностика'];
-      const names = ['На улице', 'Влажность', 'Давление', 'В комнате'],
+      const names = ['На улице', 'Влажность', 'Давление', 'В корпусе'],
         units = ['°C', '%', 'мм рт. ст.', '°C'];
       let cfg,
         state,
@@ -860,9 +984,16 @@
           '</select>'
         );
       }
+      const clearLabels = {
+        pass: 'Перейти на открытую сеть',
+        ota: 'Отключить OTA',
+        key: 'Стереть ключ Narodmon',
+        password: 'Подключаться без пароля MQTT',
+      };
       function secret(k, label, saved, min = 0, max = 64) {
-        const placeholder = saved ? 'Сохранено · пусто = без изменений' : '';
+        const placeholder = saved ? 'Сохранён · введите для замены' : '';
         return (
+          '<div>' +
           field(
             k,
             label,
@@ -877,8 +1008,16 @@
               '"',
           ) +
           (saved && k !== 'admin'
-            ? field('clear' + k[0].toUpperCase() + k.slice(1), 'Удалить при сохранении', false, 'checkbox')
-            : '')
+            ? '<div class="clear"><button type="button" data-clear="' +
+              k +
+              '">' +
+              esc(clearLabels[k]) +
+              '</button><input type="checkbox" hidden id="clear' +
+              k[0].toUpperCase() +
+              k.slice(1) +
+              '"></div>'
+            : '') +
+          '</div>'
         );
       }
       function paths() {
@@ -887,7 +1026,7 @@
       function overview() {
         const p = cfg.modes[cfg.active];
         return (
-          '<div class="split"><div class="hero"><div class="top"><small>Время на часах</small><span id="zoneLabel"></span></div><div class="digits" aria-label="Время">' +
+          '<div class="split"><div class="hero"><div class="top"><small id="current">Синхронизация…</small><span id="zoneLabel"></span></div><div class="digits" aria-label="Индикатор часов">' +
           '<div class="tube"><b>–</b></div>'.repeat(6) +
           '</div><div class="top"><label for="active">Профиль</label>' +
           options('active', paths(), cfg.active) +
@@ -902,7 +1041,8 @@
           field('color', 'Фон', hex(p.color), 'color') +
           field('minus', 'Минус', hex(p.minus), 'color') +
           '</div><p id="sign" class="hint"></p></div></div>' +
-          '<div class="top" style="margin-top:26px"><h2>Показания</h2><small id="current"></small></div><div class="metrics" id="values"></div><div class="grid" id="details"></div>'
+          controls() +
+          '<div class="top" style="margin-top:26px"><h2>Данные датчиков</h2><button type="button" id="moreValues" aria-pressed="false">Все источники</button></div><p class="hint" id="valuesHint"></p><div class="metrics" id="values"></div><div class="grid" id="details"></div>'
         );
       }
       function timeLabel() {
@@ -917,14 +1057,119 @@
             ? wallText().slice(11) + ' · ' + timeLabel()
             : 'Время не задано';
         if (!state || !$('zoneLabel')) return;
-        const t = state.epoch
-          ? new Date((state.epoch + state.utc * 60) * 1000 + Date.now() - seen)
-              .toISOString()
-              .slice(11, 19)
-              .replaceAll(':', '')
-          : '––––––';
-        document.querySelectorAll('.tube b').forEach((el, i) => (el.textContent = t[i]));
-        $('zoneLabel').textContent = (cfg.zone ? zones[cfg.zone] + ' · ' : '') + offset(state.utc);
+        $('zoneLabel').textContent = state.epoch
+          ? wallText().slice(11) + ' · ' + offset(state.utc)
+          : 'Время не задано';
+        if (lastFrame && Date.now() - lastFrame > 2600) $('current').textContent = 'Ожидание часов…';
+      }
+      const modes = ['clock', 't', 'h', 'p', 'i', 'mqtt1', 'mqtt2', 'mqtt3', 'mqtt4'];
+      let sampling = false,
+        lastFrame = 0,
+        signalDirty = false;
+      const hm = (c) => [c.alarmHour, c.alarmMinute].map((x) => String(x).padStart(2, '0')).join(':');
+      function controls() {
+        signalDirty = false;
+        return `<section class="actions">
+        <div class="top"><h2>Управление</h2><span id="liveMode"></span></div>
+        <div class="grid">
+         <div><h3>Таймер</h3><div class="row"><input type="time" aria-label="Длительность" id="period" step="1" value="00:05:00"><button type="button" id="startTimer">Старт</button><button type="button" id="stopTimer" data-cmd="timer" data-arg="0">Сброс</button></div><small>Часы, минуты, секунды</small></div>
+         <div><h3>Секундомер</h3><div class="row"><button type="button" id="startWatch" data-cmd="stopwatch" data-arg="start">Старт</button><button type="button" id="pauseWatch" data-cmd="stopwatch" data-arg="pause">Пауза</button><button type="button" id="stopWatch" data-cmd="stopwatch" data-arg="stop">Стоп</button></div></div>
+         <div><h3>Будильник <small id="alarmState"></small></h3><div class="row"><input type="time" aria-label="Время будильника" id="alarmTime" value="${hm(cfg)}"><button type="button" id="schedule">Включить</button><button type="button" data-cmd="schedule" data-arg="off" id="unschedule">Выкл.</button></div><small>Ежедневно по времени часов · световой сигнал 15 с</small></div>
+         <div><h3>Экран</h3><div class="row"><select aria-label="Режим индикации" id="manualMode"><option value="auto">По профилю</option><option value="clock">Только время</option>${state.values.map((r, i) => (r.v == null ? '' : '<option value="' + modes[i + 1] + '">' + esc(title(i)) + '</option>')).join('')}</select><button type="button" id="setMode">Показать</button></div></div>
+        </div>
+        <div class="row extras"><button type="button" id="signal" data-cmd="alarm" data-arg="on">Световой сигнал</button><input id="showNumber" type="text" inputmode="numeric" maxlength="6" placeholder="000123" aria-label="Число до шести цифр"><button type="button" id="sendNumber">Вывести на 5 с</button></div>
+        </section>`;
+      }
+      async function doControl(b) {
+        let cmd = b.dataset.cmd,
+          value = b.dataset.arg;
+        if (b.id === 'startTimer') {
+          const t = $('period').value;
+          if (!t || !t.split(':').some(Number)) return message('Укажите длительность таймера.');
+          const [h, m, s = 0] = t.split(':').map(Number);
+          cmd = 'timer';
+          value = String(3600 * h + 60 * m + s);
+        }
+        if (b.id === 'schedule') {
+          cmd = 'schedule';
+          value = $('alarmTime').value;
+          if (!value) return message('Укажите время.');
+        }
+        if (b.id === 'sendNumber') {
+          cmd = 'number';
+          value = $('showNumber').value;
+          if (!/^[0-9]{1,6}$/.test(value)) return message('Введите от 1 до 6 цифр.');
+        }
+        if (b.id === 'setMode') {
+          cmd = 'mode';
+          value = $('manualMode').value;
+        }
+        b.disabled = true;
+        try {
+          await api('control', { cmd, value });
+          if (cmd === 'schedule') {
+            signalDirty = false;
+            cfg.alarmEnabled = value !== 'off';
+            if (cfg.alarmEnabled) [cfg.alarmHour, cfg.alarmMinute] = value.split(':').map(Number);
+          }
+          if (cmd === 'mode')
+            message(
+              value === 'auto' ? 'Запущен профиль' : 'Экран закреплён. Для возврата выберите «По профилю».',
+            );
+          setTimeout(sampleDisplay, 110);
+        } catch (e) {
+          message('Команда не выполнена. Проверьте доступность данных.');
+        } finally {
+          b.disabled = false;
+        }
+      }
+      async function sampleDisplay() {
+        if (page || sampling || working || document.hidden || !state || state.recovery) return;
+        sampling = true;
+        try {
+          const d = await api('display');
+          if (page) return;
+          lastFrame = Date.now();
+          const name =
+            d.screen === -2
+              ? 'Код точки скрыт'
+              : d.screen < 0
+                ? 'Нет времени'
+                : d.screen === 0
+                  ? 'Время'
+                  : d.screen > 8
+                    ? ['Число', 'Сигнал', 'Секундомер', 'Таймер'][d.screen - 9]
+                    : title(d.screen - 1);
+          $('current').textContent = (d.negative ? '− ' : '') + name;
+          document.querySelectorAll('.tube').forEach((el, i) => {
+            const ch = d.digits[i];
+            el.querySelector('b').textContent = ch;
+            el.classList.toggle('point', Boolean(d.dots & (1 << i)));
+            el.style.setProperty('--minusGlow', d.negative && ch !== ' ' ? $('minus').value : 'var(--glow)');
+          });
+          $('liveMode').textContent = d.signal
+            ? 'Световой сигнал'
+            : d.mode === 'auto'
+              ? 'По профилю'
+              : d.mode === 'stopwatch' && d.paused
+                ? 'Секундомер · пауза'
+                : name;
+          $('stopTimer').disabled = d.mode !== 'timer';
+          $('stopWatch').disabled = $('pauseWatch').disabled = !d.running;
+          $('pauseWatch').textContent = d.paused && d.running ? 'Дальше' : 'Пауза';
+          $('pauseWatch').dataset.arg = d.paused ? 'resume' : 'pause';
+          $('signal').textContent = d.signal ? 'Остановить сигнал' : 'Световой сигнал';
+          $('signal').dataset.arg = d.signal ? 'off' : 'on';
+          $('unschedule').disabled = !d.alarmEnabled;
+          $('schedule').textContent = d.alarmEnabled ? 'Изменить' : 'Включить';
+          $('alarmState').textContent = d.alarmEnabled ? '· ' + hm(d) : '· выключен';
+          for (const k of ['alarmHour', 'alarmMinute', 'alarmEnabled']) cfg[k] = d[k];
+          if (!signalDirty && document.activeElement !== $('alarmTime')) $('alarmTime').value = hm(d);
+        } catch {
+          if (!page) $('current').textContent = 'Нет связи';
+        } finally {
+          sampling = false;
+        }
       }
       function showSign() {
         const a = $('color').value,
@@ -1018,7 +1263,7 @@
         const custom = adding && feeds.some((f) => !f.topic) ? opt(-1, '＋ Новый топик MQTT…') : '';
         return (
           opt(0, 'Время') +
-          opt(4, 'DS18B20 · В комнате') +
+          opt(4, 'DS18B20 · В корпусе') +
           '<optgroup label="Narodmon">' +
           ['Температура', 'Влажность', 'Давление'].map((n, i) => opt(1 + i, 'Narodmon · ' + n)).join('') +
           '</optgroup>' +
@@ -1107,57 +1352,158 @@
           '</div><div class="fields">' +
           secret('key', 'Ключ API Narodmon', cfg.hasKey) +
           num('poll', 'Интервал, с', cfg.poll, 60, 3600) +
-          num('lat', 'Широта', cfg.lat, -90, 90, 'any') +
-          num('lon', 'Долгота', cfg.lon, -180, 180, 'any') +
           num('radius', 'Радиус, км', cfg.radius, 1, 111) +
           num('limit', 'Станций в запросе', cfg.limit, 1, 20) +
           '<label class="wide">Температура при автоматическом выборе' +
           options('rule', rules, cfg.temperatureMode) +
           '</label></div>' +
           `<p class="hint">Средняя учитывает все свежие показания. Без экстремумов исключаем одно минимальное и одно максимальное значение. Если показаний меньше трёх, берём обычную среднюю. Закреплённая станция имеет приоритет.</p></section>
-          <section><div class="top"><h2>Станции рядом</h2><div class="row"><button type="button" id="toggleMap" aria-pressed="false">Карта OSM</button><button type="button" id="reload">Обновить список</button></div></div>
-          <p class="hint" id="mapHint">Север вверху, в центре — сохранённые координаты. Выберите станцию на схеме или в списке. Карта загружается с OpenStreetMap по кнопке.</p>
-          <div class="grid"><div id="radar"></div><iframe hidden id="osm" title="Карта OpenStreetMap"></iframe><div id="places"></div></div><div id="pick"></div><div class="fields" id="pins"></div></section>
+          <section><div class="top"><h2>Станции рядом</h2><button type="button" id="reload">Обновить список</button></div>
+          <div class="row mapTools"><button type="button" id="locate" aria-pressed="false">Указать мою точку</button><button type="button" id="centerMap">К центру</button><small id="mapHint"></small></div>
+          <div class="grid"><div id="radar"><div id="tiles"></div><div id="markers"></div><div class="zoom"><button type="button" id="zoomIn" aria-label="Приблизить">＋</button><button type="button" id="zoomOut" aria-label="Отдалить">−</button></div><a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div><div id="places"></div></div>
+          <details><summary>Координаты центра поиска</summary><div class="fields">${num('lat', 'Широта', cfg.lat, -90, 90, 'any')}${num('lon', 'Долгота', cfg.lon, -180, 180, 'any')}</div></details><div id="pick"></div><div class="fields" id="pins"></div></section>
           <section><div class="top"><h2>Последний ответ</h2><a id="raw" target="_blank" rel="noopener" href="/api/narodmon/response">Открыть HTTP-ответ ↗</a></div>
           <div id="details"></div>
           <p class="hint">Сохранены код, основные заголовки и первые 16 КиБ тела ответа. Просмотр не запрашивает данные повторно.</p></section>`
         );
       }
-      function showMap() {
-        const frame = $('osm'),
-          open = !frame.hidden,
-          station = stations[sel];
-        $('toggleMap').setAttribute('aria-pressed', String(open));
-        $('toggleMap').textContent = open ? 'Схема' : 'Карта OSM';
-        $('radar').hidden = open || !stations.length;
-        if (!open) {
-          frame.removeAttribute('src');
-          $('mapHint').textContent =
-            'Север вверху, в центре — сохранённые координаты. Выберите станцию на схеме или в списке. Карта загружается с OpenStreetMap по кнопке.';
-          return;
+      let mapState, mapObserver;
+      function mapHome() {
+        return { lat: +$('lat').value, lon: +$('lon').value };
+      }
+      function world(v, z) {
+        const lat = (Math.max(-85.0511, Math.min(85.0511, v.lat)) * Math.PI) / 180,
+          n = 256 * 2 ** z;
+        return [((v.lon + 180) / 360) * n, ((1 - Math.asinh(Math.tan(lat)) / Math.PI) / 2) * n];
+      }
+      function unproject(x, y, z) {
+        const n = 256 * 2 ** z;
+        return {
+          lon: (((((x / n) * 360) % 360) + 360) % 360) - 180,
+          lat: (Math.atan(Math.sinh(Math.PI * (1 - (2 * Math.max(0, Math.min(n, y))) / n))) * 180) / Math.PI,
+        };
+      }
+      function mapSetup() {
+        const box = $('radar');
+        mapState = { ...mapHome(), zoom: 0, picking: false };
+        let drag;
+        box.onpointerdown = (e) => {
+          if (e.target.closest('button,a') || e.button !== 0 || drag) return;
+          drag = { x: e.clientX, y: e.clientY, origin: world(mapState, mapState.zoom), id: e.pointerId };
+          box.setPointerCapture(e.pointerId);
+        };
+        box.onpointermove = (e) => {
+          if (!drag || drag.id !== e.pointerId) return;
+          const dx = e.clientX - drag.x,
+            dy = e.clientY - drag.y;
+          if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+          drag.moved = true;
+          Object.assign(mapState, unproject(drag.origin[0] - dx, drag.origin[1] - dy, mapState.zoom));
+          showMap();
+        };
+        box.onpointercancel = () => {
+          drag = null;
+        };
+        box.onpointerup = (e) => {
+          if (!drag || drag.id !== e.pointerId) return;
+          if (!drag.moved && mapState.picking) {
+            const r = box.getBoundingClientRect();
+            const p = unproject(
+              drag.origin[0] + e.clientX - r.left - r.width / 2,
+              drag.origin[1] + e.clientY - r.top - r.height / 2,
+              mapState.zoom,
+            );
+            $('lat').value = p.lat.toFixed(5);
+            $('lon').value = p.lon.toFixed(5);
+            mapState.picking = false;
+            markDirty();
+            showMap();
+            message('Точка выбрана. Сохраните изменения для нового запроса.');
+          }
+          drag = null;
+        };
+        if (typeof ResizeObserver !== 'undefined') {
+          mapObserver = new ResizeObserver(() => {
+            if ($('radar') === box) showMap();
+          });
+          mapObserver.observe(box);
         }
-        const found = station?.lat != null && station?.lon != null;
-        const lat = found ? station.lat : cfg.lat,
-          lon = found ? station.lon : cfg.lon;
-        const dy = (found ? 1.6 : cfg.radius) / 111,
-          dx = dy / Math.max(0.05, Math.cos((lat * Math.PI) / 180));
-        const bounds = [
-          Math.max(-180, lon - dx),
-          Math.max(-85, lat - dy),
-          Math.min(180, lon + dx),
-          Math.min(85, lat + dy),
-        ].map((v) => v.toFixed(5));
-        const url =
-          'https://www.openstreetmap.org/export/embed.html?bbox=' +
-          bounds.join(',') +
-          '&layer=mapnik&marker=' +
-          lat +
-          ',' +
-          lon;
-        if (frame.src !== url) frame.src = url;
-        $('mapHint').textContent = found
-          ? 'На карте — станция № ' + station.id + '. Выберите другую в списке, чтобы переместить метку.'
-          : 'На карте — сохранённый центр поиска. Координат выбранной станции пока нет.';
+      }
+      function mapHint() {
+        $('mapHint').textContent = mapState.picking
+          ? 'Коснитесь карты в нужном месте.'
+          : $('tiles').querySelector('[data-ok]')
+            ? 'Оранжевая метка — центр поиска.'
+            : 'Схема станций · фон OSM недоступен или загружается';
+      }
+      function showMap() {
+        const box = $('radar'),
+          w = box.clientWidth,
+          h = box.clientHeight;
+        if (!w || !h) return;
+        const m = mapState,
+          home = mapHome();
+        const scale = 40075 * Math.max(0.086, Math.cos((home.lat * Math.PI) / 180));
+        const radius = Math.max(1, +$('radius').value || 1);
+        if (!m.zoom)
+          m.zoom = Math.max(
+            2,
+            Math.min(18, Math.floor(Math.log2((Math.min(w, h) * scale) / (radius * 2.15 * 256)))),
+          );
+        const z = m.zoom,
+          n = 2 ** z;
+        const [cx, cy] = world(m, z),
+          left = cx - w / 2,
+          top = cy - h / 2;
+        const tiles = $('tiles'),
+          keep = new Set();
+        if (/^https?:$/.test(location.protocol))
+          for (let x = Math.floor(left / 256); x < (left + w) / 256; x++)
+            for (let y = Math.max(0, Math.floor(top / 256)); y < Math.min(n, (top + h) / 256); y++) {
+              const id = 'tile-' + z + '-' + x + '-' + y;
+              let im = $(id);
+              if (!im) {
+                im = new Image();
+                im.alt = '';
+                im.draggable = false;
+                im.id = id;
+                im.referrerPolicy = 'origin';
+                im.onload = () => {
+                  if (im.isConnected) {
+                    im.dataset.ok = '1';
+                    mapHint();
+                  }
+                };
+                im.onerror = () => {
+                  im.hidden = true;
+                };
+                im.src = `https://tile.openstreetmap.org/${z}/${((x % n) + n) % n}/${y}.png`;
+                tiles.append(im);
+              }
+              keep.add(id);
+              im.style.transform = `translate(${Math.round(256 * x - left)}px,${Math.round(256 * y - top)}px)`;
+            }
+        for (const im of Array.from(tiles.children)) if (!keep.has(im.id)) im.remove();
+        const position = (v) => {
+          const [x, y] = world(v, z);
+          return `left:${x - left - Math.round((x - cx) / (256 * n)) * 256 * n}px;top:${y - top}px`;
+        };
+        const size = (radius * 512 * n) / scale;
+        $('markers').innerHTML =
+          `<i class="ring" style="${position(home)};width:${size}px;height:${size}px"></i><i class="home" style="${position(home)}" title="Моя точка"></i>` +
+          stations
+            .map((v, i) =>
+              v.lat == null || v.lon == null
+                ? ''
+                : `<button type="button" data-place="${i}" class="${i === sel ? 'active' : ''}" style="${position(v)}" aria-label="${esc(v.name || v.id)}">${i + 1}</button>`,
+            )
+            .join('');
+        box.classList.toggle('picking', m.picking);
+        $('locate').textContent = m.picking ? 'Отменить выбор' : 'Указать мою точку';
+        $('locate').setAttribute('aria-pressed', String(m.picking));
+        $('zoomIn').disabled = z >= 18;
+        $('zoomOut').disabled = z <= 2;
+        mapHint();
       }
       function drawStations() {
         if (!$('places')) return;
@@ -1168,25 +1514,8 @@
         places.innerHTML = stations.length
           ? ''
           : '<p class="hint">Нет полученных станций. Проверьте ключ, координаты, время и статус запроса.</p>';
-        radar.innerHTML = '';
         stations.forEach((v, i) => {
-          const x = (v.lon - cfg.lon) * 111 * Math.cos((cfg.lat * Math.PI) / 180),
-            y = (v.lat - cfg.lat) * 111;
-          const scale = 46 / Math.max(cfg.radius, Math.hypot(x, y));
           const a = ' type="button" data-place="' + i + '" class="' + (i === sel ? 'active' : '') + '"';
-          if (v.lat != null && v.lon != null)
-            radar.innerHTML +=
-              '<button' +
-              a +
-              ' style="left:' +
-              (50 + x * scale) +
-              '%;top:' +
-              (50 - y * scale) +
-              '%" aria-label="' +
-              esc(v.name || v.id) +
-              '">' +
-              (i + 1) +
-              '</button>';
           places.innerHTML +=
             '<button' +
             a +
@@ -1268,7 +1597,7 @@
               );
             })
             .join('') +
-          '<p class="hint">Если выбранная станция перестанет обновляться, её показания исчезнут по истечении срока годности. Выбор сохраняется до переключения в автоматический режим.</p>';
+          '<p class="hint">Если выбранная станция перестанет обновляться, её показания исчезнут по истечении времени жизни. Выбор сохраняется до переключения в автоматический режим.</p>';
       }
       async function loadStations() {
         try {
@@ -1296,7 +1625,7 @@
             'Топик',
             f.topic,
             'text',
-            'maxlength="96" pattern="[^+#]*" placeholder="home/room/air"',
+            'required maxlength="96" pattern="[^+#]*" placeholder="home/room/air"',
           ) +
           field(
             'field' + i,
@@ -1305,7 +1634,7 @@
             'text',
             'maxlength="40" placeholder="Например, air.co2"',
           ) +
-          num('ttl' + i, 'Срок годности, с', f.ttl, 5, 65535) +
+          num('ttl' + i, 'Время жизни, с', f.ttl, 5, 65535) +
           num('decimals' + i, 'Цифр после запятой', f.decimals, 0, 3)
         );
       }
@@ -1325,20 +1654,35 @@
           field('base', 'Базовый топик', cfg.base, 'text', 'maxlength="64" required') +
           field('remoteReboot', 'Разрешить перезагрузку', cfg.remoteReboot, 'checkbox') +
           '</div><p class="hint">Используйте закрытый брокер с правами на топики. Отправляйте команды без retain. Часы публикуют состояние в /state, доступность в /availability и подтверждения в /ack относительно базового топика.</p><details><summary>Примеры команд</summary><div id="examples"></div></details></section>' +
-          cfg.feeds
-            .map(
-              (f, i) =>
-                '<section><div class="top"><h2>Канал ' +
-                (i + 1) +
-                '</h2><output id="feedValue' +
-                i +
-                '"></output></div><div class="fields">' +
-                feedFields(i, f) +
-                '</div>' +
-                '<p class="hint">Для простого числа оставьте путь пустым. Для relayController укажите temperature. Пустой топик отключает канал.</p></section>',
-            )
-            .join('')
+          '<section><div class="top"><h2>Каналы</h2><button type="button" id="addFeed">＋ Добавить</button></div><div id="feedList">' +
+          cfg.feeds.map((f, i) => (f.topic ? feedCard(i, f) : '')).join('') +
+          '</div><p class="hint">Поддерживается до четырёх подписок. Для простого числа путь оставьте пустым. Для датчика Zigbee укажите temperature. Порядок показа меняется в профилях.</p></section>'
         );
+      }
+      const blankFeed = () => ({ topic: '', field: '', name: '', decimals: 1, ttl: 3600 });
+      let removed = new Set();
+      function feedCard(i, f) {
+        return `<div class="feed" data-slot="${i}"><div class="top"><h3>${esc(f.name || f.topic || 'Новый канал')} <output id="feedValue${i}"></output></h3><button data-remove="${i}" type="button">Удалить канал</button></div><div class="fields">${feedFields(i, f)}</div></div>`;
+      }
+      function changeFeeds(b) {
+        if (b.id === 'addFeed') {
+          const i = cfg.feeds.findIndex((_, j) => !$('topic' + j));
+          if (i < 0) return;
+          $('feedList').insertAdjacentHTML('beforeend', feedCard(i, blankFeed()));
+          $('name' + i).focus();
+        } else {
+          const i = +b.dataset.remove;
+          if (
+            cfg.feeds[i].topic &&
+            !confirm(
+              'Удалить канал и связанные с ним экраны из всех профилей? Изменения вступят в силу после сохранения.',
+            )
+          )
+            return;
+          if (cfg.feeds[i].topic) removed.add(i);
+          b.closest('.feed').remove();
+        }
+        markDirty();
       }
       async function setLocalTime(manual) {
         if (working || !$('utc').reportValidity()) return;
@@ -1392,11 +1736,18 @@
               return field(k, s, cfg[k], 'text', 'required maxlength="15"');
             })
             .join('') +
-          '</div><p class="hint">После 60 секунд без подключения появится точка ESPNixie. Пароль — NX и шесть цифр на лампах. Адрес настройки — 192.168.4.1.</p></section>' +
-          '<section><h2>Доступ</h2><div class="fields">' +
+          '</div><p class="hint">Без настроенной сети сразу, при потере связи через 60 секунд появится точка ESPNixie-' +
+          Number(state.chip || 0)
+            .toString(16)
+            .padStart(6, '0')
+            .toUpperCase() +
+          '. Пароль — NX и шесть цифр на лампах. Адрес настройки — 192.168.4.1.</p></section>' +
+          '<section><div class="top"><h2>Доступ</h2>' +
+          field('adminEnabled', 'Запрашивать пароль', cfg.adminEnabled, 'checkbox') +
+          '</div><div class="fields">' +
           secret('admin', 'Пароль пользователя admin', cfg.hasAdmin, 8, 48) +
           secret('ota', 'Пароль ArduinoOTA', cfg.hasOta, 8, 48) +
-          '</div><p class="hint">Пароль от 8 символов. На первом запуске задайте пароль admin. OTA без пароля отключена. Для HTTP используйте доверенную сеть.</p></section>' +
+          '</div><p class="hint">При выключенной защите любой в локальной сети может управлять часами и менять настройки. Логин — admin, пароль от 8 символов. У обновлений OTA отдельный пароль.</p></section>' +
           `<section><h2>Перенос настроек</h2><p class="hint">Файл .local.json может содержать пароли. Используйте свой файл в доверенной сети. При восстановлении текущие настройки заменятся.</p>
           <div class="row timeRow"><input type="file" id="importFile" accept=".json" form="manualClock" aria-label="Файл настроек"><button type="button" id="restore">Восстановить из файла</button></div></section>`
         );
@@ -1405,10 +1756,13 @@
         if (page === 4) {
           $('utc').disabled = +$('zone').value !== 0;
           ['ip', 'gateway', 'mask', 'dns'].forEach((k) => ($(k).disabled = $('dhcp').checked));
-          $('admin').required = !cfg.hasAdmin;
+          $('admin').disabled = !$('adminEnabled').checked;
+          $('admin').closest('label').hidden = $('admin').disabled;
+          $('admin').required = !cfg.hasAdmin && !$('admin').disabled;
         }
         if (page === 2) $('key').required = $('weather').checked && !cfg.hasKey;
         if (page === 3) {
+          $('addFeed').disabled = cfg.feeds.every((_, j) => $('topic' + j));
           $('host').required = $('mqtt').checked;
           $('base').required = $('controlEnabled').checked;
           $('remoteReboot').disabled = !$('controlEnabled').checked;
@@ -1416,6 +1770,7 @@
             [
               ['mode', 'auto, clock, t, h, p, i, mqtt1…4'],
               ['alarm', 'on / off'],
+              ['schedule', '07:30 / off'],
               ['profile', '1…3'],
               ['number', '001234'],
               ['timer', '0…86400 с'],
@@ -1433,7 +1788,9 @@
       function render(n, force = false) {
         if (dirty && !force && !confirm('Отменить несохранённые изменения?')) return false;
         dirty = false;
+        mapObserver?.disconnect();
         page = n;
+        removed.clear();
         $('nav').innerHTML = tabs
           .map(
             (s, i) =>
@@ -1446,8 +1803,10 @@
           (page && page !== 5
             ? '<div class="bar top"><small id="saveHint">Изменения хранятся в часах</small><button class="primary" type="submit">Сохранить</button></div>'
             : '');
+        if (!page) sampleDisplay();
         if (page === 1) drawSteps();
         if (page === 2) {
+          mapSetup();
           drawStations();
           pins();
           loadStations();
@@ -1525,16 +1884,19 @@
           }
           clockFace();
           showSign();
-          $('current').textContent =
-            'На лампах · ' +
-            (s.screen === 0
-              ? 'время'
-              : s.screen > 8
-                ? ['число', 'сигнал', 'секундомер', 'таймер'][s.screen - 9]
-                : title(s.screen - 1));
+          const showAll = $('moreValues').getAttribute('aria-pressed') === 'true';
+          $('moreValues').textContent = showAll ? 'Только профиль' : 'Все источники';
+          $('valuesHint').textContent = showAll
+            ? 'Все источники часов, включая скрытые в профиле.'
+            : 'Включённые экраны профиля «' +
+              cfg.modes[cfg.active].name +
+              '». Показания без данных пропускаются.';
+          const enabled = new Set(
+            cfg.modes[cfg.active].steps.filter((x) => x.enabled && x.source).map((x) => x.source - 1),
+          );
           $('values').innerHTML = s.values
             .map((v, i) =>
-              i >= 4 && (!cfg.mqtt || !cfg.feeds[i - 4].topic)
+              (!showAll && !enabled.has(i)) || (i >= 4 && !cfg.feeds[i - 4].topic)
                 ? ''
                 : '<div class="card"><small>' +
                   esc(title(i)) +
@@ -1546,7 +1908,7 @@
                   (v.v == null
                     ? 'Нет данных'
                     : (v.station
-                        ? '№ ' + v.station
+                        ? 'Narodmon · № ' + v.station
                         : i < 3
                           ? rules[v.temperatureMode] || 'Narodmon'
                           : i === 3
@@ -1557,6 +1919,9 @@
                   '</small></div>',
             )
             .join('');
+          if (!$('values').innerHTML)
+            $('valuesHint').textContent =
+              'В профиле только время. Посмотреть данные можно через «Все источники».';
           $('details').innerHTML =
             diag('Источники', [
               ['Narodmon', health],
@@ -1571,7 +1936,10 @@
         } else if (page === 2) {
           $('details').innerHTML = pairs(nm);
         } else if (page === 3)
-          cfg.feeds.forEach((f, i) => ($('feedValue' + i).textContent = fmt(i + 4, s.values[i + 4].v)));
+          cfg.feeds.forEach((f, i) => {
+            if ($('feedValue' + i) && !removed.has(i))
+              $('feedValue' + i).textContent = fmt(i + 4, s.values[i + 4].v);
+          });
         else if (page === 5)
           $('details').innerHTML =
             '<div class="grid">' +
@@ -1635,6 +2003,10 @@
             'remoteReboot',
           ])
             copy(next, k);
+          for (const i of removed) {
+            next.feeds[i] = blankFeed();
+            for (const p of next.modes) p.steps = p.steps.filter((step) => step.source !== i + 5);
+          }
           next.feeds.forEach((f, i) => Object.keys(f).forEach((k) => copy(f, k, k + i)));
         } else if (page === 4) {
           for (const k of [
@@ -1642,6 +2014,7 @@
             'pass',
             'clearPass',
             'admin',
+            'adminEnabled',
             'ota',
             'clearOta',
             'ip',
@@ -1655,6 +2028,7 @@
           ])
             copy(next, k);
         }
+        if (!next.adminEnabled) next.admin = '';
         return next;
       }
       $('nav').onclick = (e) => {
@@ -1666,8 +2040,13 @@
       };
       $('view').oninput = (e) => {
         if (!page) {
-          lighting();
+          if (['active', 'light', 'brightness', 'color', 'minus'].includes(e.target.id)) lighting();
+          if (e.target.id === 'alarmTime') signalDirty = true;
           return;
+        }
+        if (page === 2 && ['lat', 'lon', 'radius'].includes(e.target.id) && e.target.validity.valid) {
+          Object.assign(mapState, mapHome(), { zoom: 0 });
+          showMap();
         }
         if (['edit', 'wall', 'importFile'].includes(e.target.id)) return;
         if (page === 1) {
@@ -1707,6 +2086,32 @@
       $('view').onclick = (e) => {
         const b = e.target.closest('button');
         if (!b) return;
+        if (!page && b.closest('.actions')) {
+          doControl(b);
+          return;
+        }
+        if (b.id === 'moreValues') {
+          b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+          update();
+          return;
+        }
+        if (b.id === 'addFeed' || b.dataset.remove != null) {
+          changeFeeds(b);
+          return;
+        }
+        if (b.dataset.clear) {
+          const k = b.dataset.clear,
+            box = $('clear' + k[0].toUpperCase() + k.slice(1));
+          if (!box.checked && !confirm(clearLabels[k] + '? Изменение вступит в силу после сохранения.'))
+            return;
+          box.checked = !box.checked;
+          $(k).disabled = box.checked;
+          $(k).value = '';
+          b.textContent = box.checked ? 'Отменить действие' : clearLabels[k];
+          if (k === 'key' && box.checked) $('weather').checked = false;
+          markDirty();
+          return;
+        }
         if (b.id === 'restore') {
           restoreLocal();
           return;
@@ -1716,13 +2121,19 @@
           return;
         }
         if (b.id === 'addStep' || b.dataset.move != null) editStep(b);
-        if (b.id === 'toggleMap') {
-          $('osm').hidden = !$('osm').hidden;
+        if (['locate', 'centerMap', 'zoomIn', 'zoomOut'].includes(b.id)) {
+          if (b.id === 'locate') mapState.picking = !mapState.picking;
+          if (b.id === 'centerMap') Object.assign(mapState, mapHome(), { zoom: 0 });
+          if (b.id === 'zoomIn') mapState.zoom++;
+          if (b.id === 'zoomOut') mapState.zoom--;
           showMap();
         }
         if (b.id === 'reload') loadStations();
         if (b.dataset.place != null) {
           sel = +b.dataset.place;
+          const st = stations[sel];
+          if (b.closest('#places') && st?.lat != null && st?.lon != null)
+            Object.assign(mapState, { lat: st.lat, lon: st.lon });
           const y = $('places').scrollTop;
           drawStations();
           $('places').scrollTop = y;
@@ -1761,6 +2172,10 @@
           )
             throw Error();
           const c = values.settings;
+          c.adminEnabled ??= Boolean(c.admin);
+          c.alarmEnabled ??= false;
+          c.alarmHour ??= 7;
+          c.alarmMinute ??= 0;
           if (!c.base) c.base = cfg.base;
           if (new TextEncoder().encode(JSON.stringify(c)).length > 6144) throw Error();
           if (
@@ -1829,6 +2244,7 @@
           render(state.network === 'ap' ? 4 : 0);
           setInterval(refresh, 5000);
           setInterval(clockFace, 250);
+          setInterval(sampleDisplay, 450);
         } catch (e) {
           $('view').textContent = 'Не удалось загрузить часы. ' + e.message + ' Обновите страницу.';
         }

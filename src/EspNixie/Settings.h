@@ -50,7 +50,7 @@ struct Sequence {
 };
 static_assert(maxSteps >= 2 * channels, "legacy sequence capacity");
 enum TemperatureMode : uint8_t { Nearest, SecondMinimum, Mean, TrimmedMean };
-constexpr uint32_t firstVersion = 0x45534e01, currentVersion = 0x45534e02;
+constexpr uint32_t firstVersion = 0x45534e01, sequenceVersion = 0x45534e02, currentVersion = 0x45534e03;
 struct Settings {
   uint32_t version = currentVersion;
   char ssid[33]{}, pass[64]{}, admin[49]{}, ota[49]{};
@@ -75,6 +75,9 @@ struct Settings {
   Profile modes[profiles];
   // Keep the entire v1 prefix, including the previous duration tables.
   alignas(4) Sequence sequences[profiles];
+  alignas(4) bool adminEnabled = false;
+  bool alarmEnabled = false;
+  uint8_t alarmHour = 7, alarmMinute = 0;
   uint32_t checksum = 0;
   void importDurations() {
     for (int i = 0; i < profiles; i++)
@@ -100,8 +103,10 @@ template <class Digest> bool restoreSettings(Settings &out, const uint8_t *src, 
   uint32_t version, checksum;
   memcpy(&version, src, sizeof version);
   const bool legacy = version == firstVersion;
-  size_t length = legacy ? offsetof(Settings, sequences) : offsetof(Settings, checksum);
-  if ((!legacy && version != currentVersion) || size < length + sizeof checksum)
+  size_t length = legacy                       ? offsetof(Settings, sequences)
+                  : version == sequenceVersion ? offsetof(Settings, adminEnabled)
+                                               : offsetof(Settings, checksum);
+  if ((!legacy && version != sequenceVersion && version != currentVersion) || size < length + sizeof checksum)
     return false;
   memcpy(&checksum, src + length, sizeof checksum);
   if (checksum != digest(src, length))
@@ -110,7 +115,13 @@ template <class Digest> bool restoreSettings(Settings &out, const uint8_t *src, 
   out.version = currentVersion;
   if (legacy)
     out.importDurations();
-  out.checksum = legacy ? 0 : checksum;
+  if (version != currentVersion) {
+    out.adminEnabled = *out.admin != 0;
+    out.alarmEnabled = false;
+    out.alarmHour = 7;
+    out.alarmMinute = 0;
+  }
+  out.checksum = version != currentVersion ? 0 : checksum;
   return true;
 }
 
@@ -202,6 +213,10 @@ inline bool settingsJson(JsonDocument &doc, Settings &s, bool write) {
   STR(ssid);
   SECRET(pass);
   SECRET(admin);
+  NUM(adminEnabled, 0, 1);
+  NUM(alarmEnabled, 0, 1);
+  NUM(alarmHour, 0, 23);
+  NUM(alarmMinute, 0, 59);
   SECRET(ota);
   STR(ip);
   STR(mask);
@@ -289,7 +304,8 @@ inline bool settingsJson(JsonDocument &doc, Settings &s, bool write) {
     memset(s.key, 0, sizeof s.key);
   if (root["clearOta"] == true)
     memset(s.ota, 0, sizeof s.ota);
-  return f.ok && !doc.overflowed() && *s.ssid && (!*s.pass || strlen(s.pass) >= 8) && strlen(s.admin) >= 8 &&
+  return f.ok && !doc.overflowed() && *s.ssid && (!*s.pass || strlen(s.pass) >= 8) &&
+         (!s.adminEnabled || strlen(s.admin) >= 8) && (!*s.admin || strlen(s.admin) >= 8) &&
          (!*s.ota || strlen(s.ota) >= 8) && hostnameValid(s.ntp) && (!s.mqtt || hostnameValid(s.host)) &&
          (!s.controlEnabled || (*s.base && !strpbrk(s.base, "+# ") && s.base[strlen(s.base) - 1] != '/')) &&
          (!s.weather || *s.key) && networkValid(s);

@@ -63,7 +63,30 @@ inline Frame number(float value, uint8_t decimals, bool weather = false) {
   return digits(v, decimals + 1, offset, decimals ? 1u << (offset + decimals) : 0);
 }
 void begin();
-void show(Frame frame);
+struct Snapshot {
+  Frame frame;
+  int8_t screen = -1;
+  uint8_t negative = 0;
+};
+inline uint8_t decode(const Frame &f, char (&text)[7]) {
+  uint8_t points = 0;
+  for (unsigned i = 0; i < 6; ++i) {
+    uint8_t raw = f.slot[i % 3] >> (i < 3 ? 0 : 8);
+    bool point = raw & (i < 3 ? 128 : 8);
+    if (point)
+      points |= 1u << (5 - i);
+    text[5 - i] = ' ';
+    for (unsigned n = 0; raw && n < 10; ++n)
+      if (raw == encode(on | n | (point ? dot : 0), i % 3, i < 3)) {
+        text[5 - i] = '0' + n;
+        break;
+      }
+  }
+  text[6] = 0;
+  return points;
+}
+Snapshot snapshot();
+void show(Frame frame, int8_t screen = -1, uint8_t negative = 0);
 void clock(uint32_t daySeconds, uint32_t microsRemaining, bool blink);
 uint32_t peakUs();
 uint32_t lateCount();

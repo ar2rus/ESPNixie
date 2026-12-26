@@ -9,6 +9,8 @@ struct Program {
   Frame frame[horizon];
   uint32_t next;
   uint8_t count;
+  int8_t screen = -1;
+  uint8_t negative = 0;
 };
 // Main writes the inactive bank. The ISR adopts it at the next full scan.
 static Program banks[2];
@@ -16,7 +18,8 @@ static volatile uint8_t published;
 static volatile uint32_t worst, late;
 static uint32_t previous;
 static volatile uint8_t active;
-static uint8_t slot, pos;
+static uint8_t slot;
+static volatile uint8_t pos;
 
 static void IRAM_ATTR scan() {
   const uint32_t now = ESP.getCycleCount();
@@ -67,12 +70,22 @@ static void publish() {
   __asm__ __volatile__("" ::: "memory");
   published ^= 1;
 }
-void show(Frame frame) {
+Snapshot snapshot() {
+  // Only the main loop writes banks. Hold the scan cursor stable for the copy.
+  noInterrupts();
+  const auto &p = banks[active];
+  Snapshot result{p.frame[pos], p.screen, p.negative};
+  interrupts();
+  return result;
+}
+void show(Frame frame, int8_t screen, uint8_t negative) {
   if (active != published)
     return;
   auto &p = prepare();
   p.frame[0] = frame;
   p.count = 1;
+  p.screen = screen;
+  p.negative = negative;
   publish();
 }
 void clock(uint32_t seconds, uint32_t remaining, bool blink) {
@@ -82,6 +95,8 @@ void clock(uint32_t seconds, uint32_t remaining, bool blink) {
   auto &p = prepare();
   p.next = next;
   p.count = horizon;
+  p.screen = 0;
+  p.negative = 0;
   for (auto &frame : p.frame) {
     uint32_t value = (seconds / 3600) * 10000 + (seconds / 60 % 60) * 100 + seconds % 60;
     frame = digits(value, 6, 0, (!blink || (seconds & 1)) ? 0x15 : 0);

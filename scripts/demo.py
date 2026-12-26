@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 base = Path(__file__).resolve().parents[1]
 html=(base/'web/index.html').read_text()
-cfg=dict(ssid="Home", dhcp=True, admin="",ota="",ip="",mask="255.255.255.0",
+cfg=dict(alarmHour=7,alarmMinute=0,alarmEnabled=False,adminEnabled=False,ssid="Home", dhcp=True, admin="",ota="",ip="",mask="255.255.255.0",
          gateway="",dns="",ntp="pool.ntp.org",utc=240,zone=4,weather=True,key="",lat=53.20,lon=50.15,
          radius=10,limit=20,poll=150,temperatureMode=1,pin=[0,0,0],mqtt=True,controlEnabled=True,remoteReboot=False,base='home/espnixie-demo',host="broker.local",
          user="",password="",port=1883,active=0,hasAdmin=True,hasPass=True,hasKey=True,
@@ -50,11 +50,50 @@ function demoOffset(zone,utc,epoch){
 }
 const rawDemo=URL.createObjectURL(new Blob(["""+json.dumps(response)+"""],{type:'text/plain;charset=utf-8'}));
 document.addEventListener('click',e=>{if(e.target.id==='raw')e.target.href=rawDemo},true);
+let live={mode:'auto',running:false,paused:false},since=0,held=0,countdown=0;
+function display(){
+ const c=demo.settings,s=demo.status;
+ const modes=['clock','t','h','p','i','mqtt1','mqtt2','mqtt3','mqtt4','number','alarm','stopwatch','timer'];
+ let dt=Date.now()-since;
+ if(live.mode==='timer'&&dt>=countdown){live.mode='alarm';since=Date.now();dt=0;}
+ if((live.mode==='alarm'&&dt>=15000)||(live.mode==='number'&&dt>=5000))live.mode='auto';
+ let screen=modes.indexOf(live.mode);
+ if(screen<0){
+   const steps=c.modes[c.active].steps.filter(x=>x.enabled&&(!x.source||s.values[x.source-1].v!=null));
+   let t=Math.floor((Date.now()-began)/1000)%steps.reduce((a,x)=>a+x.seconds,0);
+   screen=steps.find(x=>(t-=x.seconds)<0)?.source||0;
+ }
+ const hms=n=>new Date(n).toISOString().slice(11,19).replaceAll(':','');
+ let digits=hms((initialEpoch+s.utc*60)*1000+Date.now()-began),dots=42,negative=false;
+ if(screen>0&&screen<=8){
+   let v=s.values[screen-1].v, decimals=screen>4?c.feeds[screen-5].decimals:screen===2?0:1;
+   let n=screen>4?0:2-decimals;
+   digits=(Math.abs(v).toFixed(decimals).replace('.','')+' '.repeat(n)).padStart(6);
+   negative=v<0;dots=decimals?1<<(5-decimals-n):0;
+ }
+ if(screen===9){digits=live.number.padStart(6);dots=0;}
+ if(screen===12){digits=hms(Math.ceil((countdown-dt)/1000)*1000);dots=10;}
+ if(screen===11){let ms=live.paused?held:dt;digits=hms(ms).slice(2)+Math.floor(ms/100)%10+' ';dots=10;}
+ return {...live,screen,digits,dots,negative,signal:screen===10,alarmEnabled:c.alarmEnabled,alarmHour:c.alarmHour,alarmMinute:c.alarmMinute}
+}
 window.fetch=async (url,options)=>{
  const key=url.split('/').pop();
  if(options?.body){
   const payload=JSON.parse(options.body);
-  if(key==='time'){
+  if(key==='control'){
+    const {cmd,value:v}=payload;
+    if(cmd==='schedule'){
+      demo.settings.alarmEnabled=v!=='off';
+      if(v!=='off')[demo.settings.alarmHour,demo.settings.alarmMinute]=v.split(':').map(Number);
+    }else if(cmd==='stopwatch'&&v==='pause'){held=Date.now()-since;live.paused=true;}
+    else if(cmd==='stopwatch'&&v==='resume'){since=Date.now()-held;live.paused=false;}
+    else{
+      since=Date.now();live.running=cmd==='stopwatch'&&v==='start';live.paused=false;
+      live.mode=cmd==='mode'?v: ['0','off','stop'].includes(v)&&cmd!=='number'?'auto':cmd;
+      if(cmd==='timer')countdown=Number(v)*1000;
+      if(cmd==='number')live.number=v;
+    }
+  }else if(key==='time'){
    const {zone,utc,local}=payload;
    let t=payload.epoch;
    if(local){
@@ -73,6 +112,7 @@ window.fetch=async (url,options)=>{
   }
   return Response.json({restart:false})
  }
+ if(key==='display')return Response.json(display());
  if(key==='status'){
   const s=demo.status,c=demo.settings;
   s.active=c.active;
