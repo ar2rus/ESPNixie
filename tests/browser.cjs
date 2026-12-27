@@ -61,10 +61,11 @@ const assert = require('node:assert/strict');
       await page.click('#moreValues');
       assert.equal(await page.locator('#values .card').count(), 6);
       assert.equal(await page.inputValue('#pressureHours'), '3');
-      assert.match(await page.innerText('#values'), /Рост[\s\S]*\+1,6 мм за 3 ч · 19 замеров/);
+      assert.match(await page.innerText('#values'), /Рост[\s\S]*\+1,6 мм за 3 ч/);
+      assert.doesNotMatch(await page.innerText('#values'), /Собираем|замер/);
       for (const [hours, expected] of [
-        [6, /Падение[\s\S]*37 замеров/],
-        [12, /Стабильно[\s\S]*73 замера/],
+        [6, /Падение[\s\S]*-1,3 мм за 6 ч/],
+        [12, /Стабильно[\s\S]*\+0,2 мм за 12 ч/],
         [0, null],
         [3, /Рост/],
       ]) {
@@ -73,7 +74,7 @@ const assert = require('node:assert/strict');
         await page.evaluate(() => refresh());
         assert.equal(await page.isVisible('#gradientTest'), !!hours);
         if (expected) assert.match(await page.innerText('#values'), expected);
-        else assert.doesNotMatch(await page.innerText('#values'), /замер/);
+        else assert.doesNotMatch(await page.innerText('#values'), /мм за|замер/);
       }
       await page.click('#gradientTest');
       await page.waitForFunction(() => document.getElementById('current').textContent === 'Проверка · Рост');
@@ -98,11 +99,7 @@ const assert = require('node:assert/strict');
             pressureHint({ v: 761, points: 19, trend: 5, delta: 0.3 }),
           ].map((s) => s.replace(/<[^>]+>/g, '')),
         ),
-        [
-          'Собираем за 3 ч · 1 замер',
-          '↗ Вверх после спада0,0 мм за 3 ч · 4 замера',
-          '↘ Вниз после роста+0,3 мм за 3 ч · 19 замеров',
-        ],
+        ['', '↗ Вверх после спада0,0 мм за 3 ч', '↘ Вниз после роста+0,3 мм за 3 ч'],
       );
       const roomFrame = await page.evaluate(() => {
         const feed = demo.settings.feeds[0],
@@ -121,6 +118,31 @@ const assert = require('node:assert/strict');
         }
       });
       assert.deepEqual(roomFrame, { digits: '  239 ', dots: 8 });
+      const noReading = await page.evaluate(() => {
+        const old = state.values[4],
+          online = state.broker,
+          enabled = cfg.mqtt;
+        try {
+          state.values[4] = {};
+          return [
+            [true, true],
+            [true, false],
+            [false, false],
+          ].map(([mqtt, broker]) => {
+            cfg.mqtt = mqtt;
+            state.broker = broker;
+            update();
+            return document.querySelectorAll('#values .card')[4].querySelector('small:last-child')
+              .textContent;
+          });
+        } finally {
+          cfg.mqtt = enabled;
+          state.broker = online;
+          state.values[4] = old;
+          update();
+        }
+      });
+      assert.deepEqual(noReading, ['Ждём данные MQTT', 'Нет связи с MQTT', 'MQTT выключен']);
       await page.fill('#showNumber', '000123');
       await page.click('#sendNumber');
       await page.waitForFunction(

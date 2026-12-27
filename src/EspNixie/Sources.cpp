@@ -64,6 +64,8 @@ static void serviceCommands() {
 static bool connecting;
 static uint32_t retry;
 static uint32_t retryDelay;
+static MqttInbox inbox[topics];
+static bool waitingForTime;
 
 static void message(char *topic, char *data, AsyncMqttClientMessageProperties properties, size_t n,
                     size_t index, size_t total) {
@@ -81,13 +83,16 @@ static void message(char *topic, char *data, AsyncMqttClientMessageProperties pr
     auto &feed = config.feeds[i];
     if (strcmp(feed.topic, topic))
       continue;
-    float value;
-    uint32_t lag;
-    uint32_t epoch = time(nullptr);
-    if (extract(packet.data, feed, value, epoch, lag))
-      readings[4 + i].set(value, millis(), lag, validTime(epoch) ? epoch - lag : 0);
-    else
+    MqttSample sample;
+    if (!sample.parse(packet.data, feed)) {
       ++invalidMessages;
+      continue;
+    }
+    const uint32_t epoch = time(nullptr);
+    if (!validTime(epoch))
+      waitingForTime = true;
+    if (inbox[i].receive(sample, readings[4 + i], feed, millis(), epoch))
+      publishChanges();
   }
 }
 
@@ -408,6 +413,13 @@ uint32_t pollWaitMs(uint32_t now) {
 }
 void sourcesTick(bool online, bool allowPoll) {
   uint32_t now = millis();
+  if (waitingForTime && validTime(time(nullptr))) {
+    waitingForTime = false;
+    const uint32_t epoch = time(nullptr);
+    for (int i = 0; i < topics; ++i)
+      if (inbox[i].sync(readings[4 + i], config.feeds[i], now, epoch))
+        publishChanges();
+  }
   bool wasConverting = room.state == RoomProbe::Converting;
   room.tick(now, readings[3], bus, []() {
     delayMicroseconds(20);

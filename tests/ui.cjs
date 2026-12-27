@@ -27,4 +27,10 @@ const noTime = vm.runInContext('observations([{id: 54, values: [{}, {}, {pa: 101
 assert.match(noTime, /762,9 мм рт\. ст\. \(\+2,9\) ✓/);
 assert.doesNotMatch(noTime, /undefined|null/);
 assert.doesNotMatch(html, /даже в резерве/);
+assert.doesNotMatch(html, /Собираем за/);
+vm.runInContext('cfg.pressureHours = state.pressureHours = 3', scope);
+assert.equal(vm.runInContext('pressureHint({v: 762.9, trend: 0, points: 3})', scope), '');
+const hint = vm.runInContext('pressureHint({v: 762.9, trend: 3, points: 12, delta: -1.5})', scope);
+assert.match(hint, /Падение.*-1,5 мм за 3 ч/);
+assert.doesNotMatch(hint, /замер/);
 console.log('UI tests passed');

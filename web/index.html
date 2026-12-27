@@ -2333,20 +2333,7 @@
       }
       function pressureHint(v) {
         const h = cfg.pressureHours;
-        if (!h || v.v == null) return '';
-        if (state.pressureHours !== h) return '<small>Обновляем…</small>';
-        const n = v.points || 0;
-        const count =
-          n +
-          ' ' +
-          (n % 100 >= 11 && n % 100 <= 14
-            ? 'замеров'
-            : n % 10 === 1
-              ? 'замер'
-              : [2, 3, 4].includes(n % 10)
-                ? 'замера'
-                : 'замеров');
-        if (!v.trend || v.delta == null) return '<small>Собираем за ' + h + ' ч · ' + count + '</small>';
+        if (!h || v.v == null || state.pressureHours !== h || !v.trend || v.delta == null) return '';
         const label = [
           '',
           '→ Стабильно',
@@ -2358,7 +2345,7 @@
         ][v.trend];
         const style = [2, 4].includes(v.trend) ? 'rising' : [3, 5].includes(v.trend) ? 'falling' : '';
         const net = (v.delta > 0 ? '+' : '') + fmt(2, v.delta) + ' мм за ' + h + ' ч';
-        return '<small class="' + style + '">' + label + '</small><small>' + net + ' · ' + count + '</small>';
+        return '<small class="' + style + '">' + label + '</small><small>' + net + '</small>';
       }
       function update() {
         const s = state;
@@ -2475,7 +2462,13 @@
                   (units[i] || '') +
                   '</span></div><small>' +
                   (v.v == null
-                    ? 'Нет данных'
+                    ? i < 4
+                      ? 'Нет данных'
+                      : !cfg.mqtt
+                        ? 'MQTT выключен'
+                        : !s.broker
+                          ? 'Нет связи с MQTT'
+                          : 'Ждём данные MQTT'
                     : (v.mqtt
                         ? 'MQTT · ' + esc(title(v.mqtt + 3))
                         : v.ugms

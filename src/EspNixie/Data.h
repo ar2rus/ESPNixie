@@ -141,32 +141,81 @@ inline bool jsonNumber(JsonVariantConst v, float &out) {
   out = v.as<float>();
   return isfinite(out);
 }
-inline bool extract(const char *text, const Feed &feed, float &v, uint32_t epoch, uint32_t &lag) {
-  lag = 0;
-  if (!*feed.field)
-    return parseNumber(text, v) && tubes::fits(v, feed.decimals);
-  JsonDocument d;
-  if (deserializeJson(d, text, DeserializationOption::NestingLimit(6)))
-    return false;
-  if (d["timestamp"].is<uint32_t>() && validTime(epoch)) {
-    uint32_t sent = d["timestamp"];
-    if (validTime(sent) && epoch > sent)
-      lag = epoch - sent;
+struct MqttSample {
+  float value = 0;
+  uint32_t at = 0;
+  // Zigbee2MQTT sends last_seen in milliseconds when last_seen=epoch.
+  static uint32_t stamp(JsonVariantConst field) {
+    uint64_t t = field.as<uint64_t>();
+    if (t >= 1609459200000ULL)
+      t /= 1000;
+    return t >= 1609459200 && t <= 4102444799U ? uint32_t(t) : 0;
   }
-  JsonVariantConst field = d.as<JsonVariantConst>();
-  char key[sizeof feed.field];
-  strcpy(key, feed.field);
-  for (char *p = key; p;) {
-    char *dot = strchr(p, '.');
-    if (dot)
-      *dot++ = 0;
-    if (!*p)
+  bool parse(const char *text, const Feed &feed) {
+    at = 0;
+    if (!*feed.field)
+      return parseNumber(text, value) && tubes::fits(value, feed.decimals);
+    JsonDocument d;
+    if (deserializeJson(d, text, DeserializationOption::NestingLimit(6)))
       return false;
-    field = field[p];
-    p = dot;
+    at = stamp(d["timestamp"]);
+    if (!at)
+      at = stamp(d["last_seen"]);
+    JsonVariantConst field = d.as<JsonVariantConst>();
+    char key[sizeof feed.field];
+    strcpy(key, feed.field);
+    for (char *p = key; p;) {
+      char *dot = strchr(p, '.');
+      if (dot)
+        *dot++ = 0;
+      if (!*p)
+        return false;
+      field = field[p];
+      p = dot;
+    }
+    return jsonNumber(field, value) && tubes::fits(value, feed.decimals);
   }
-  return lag < feed.ttl && jsonNumber(field, v) && tubes::fits(v, feed.decimals);
-}
+  // Replaying the same retained message must not renew its lifetime.
+  bool deliver(Reading &r, const Feed &feed, uint32_t now, uint32_t epoch) const {
+    if (at && (!validTime(epoch) || at > epoch + 60))
+      return false;
+    const uint32_t age = at && epoch > at ? epoch - at : 0;
+    const uint32_t measured = validTime(epoch) ? epoch - age : 0;
+    if (age >= feed.ttl || (r.valid && r.measured > measured && r.measured <= epoch))
+      return false;
+    r.set(value, now, age, measured);
+    return true;
+  }
+};
+
+// A retained message can reach the subscription before the first NTP reply.
+// Keep it out of the display and pressure history until its age is known.
+struct MqttInbox {
+  MqttSample pending;
+  bool receive(const MqttSample &s, Reading &r, const Feed &feed, uint32_t now, uint32_t epoch) {
+    if (s.at && !validTime(epoch)) {
+      if (s.at >= pending.at)
+        pending = s;
+      return false;
+    }
+    if (!s.deliver(r, feed, now, epoch))
+      return false;
+    if (!s.at || s.at >= pending.at)
+      pending = {};
+    return true;
+  }
+  bool sync(Reading &r, const Feed &feed, uint32_t now, uint32_t epoch) {
+    if (!validTime(epoch))
+      return false;
+    if (r.valid && !r.measured)
+      r.measured = epoch - r.age(now);
+    if (!pending.at)
+      return false;
+    const bool fresh = pending.deliver(r, feed, now, epoch);
+    pending = {};
+    return fresh;
+  }
+};
 
 // Filter stations at the API before the public station limit is applied.
 // Other readings on the returned stations are still useful.
