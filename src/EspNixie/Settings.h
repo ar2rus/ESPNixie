@@ -148,6 +148,20 @@ static_assert(offsetof(Settings, pressureHours) == 1732, "weather order sector p
 static_assert(sizeof(Settings) <= 4096, "EEPROM sector overflow");
 static_assert(std::is_trivially_copyable<Settings>::value, "Settings must have a stable byte representation");
 
+// Name and lifetime do not affect subscriptions. In particular, changing the
+// lifetime must not disconnect the broker or discard a sleeping sensor's value.
+inline bool reconnectRequired(const Settings &a, const Settings &b) {
+  if (memcmp(&a, &b, offsetof(Settings, utc)) ||
+      memcmp(&a.mqtt, &b.mqtt, offsetof(Settings, feeds) - offsetof(Settings, mqtt)))
+    return true;
+  for (int i = 0; i < topics; ++i) {
+    const Feed &x = a.feeds[i], &y = b.feeds[i];
+    if (strcmp(x.topic, y.topic) || strcmp(x.field, y.field) || x.decimals != y.decimals)
+      return true;
+  }
+  return false;
+}
+
 template <class Digest> bool restoreSettings(Settings &out, const uint8_t *src, size_t size, Digest digest) {
   if (!src || size < sizeof(uint32_t))
     return false;

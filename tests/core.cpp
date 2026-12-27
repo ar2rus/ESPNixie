@@ -608,6 +608,30 @@ int main() {
   assert(!sample.at && inbox.receive(sample, result, feed, 1000, 0));
   assert(result.valid && !result.measured && result.value == 21);
   assert(!inbox.sync(result, feed, 4000, epoch) && result.measured == epoch - 3);
+  {
+    Settings base;
+    base.mqtt = true;
+    strcpy(base.feeds[0].topic, "sensor/study");
+    strcpy(base.feeds[0].field, "temperature");
+    base.feeds[0].ttl = 3600;
+    Settings edited = base;
+    edited.feeds[0].ttl = 4500;
+    strcpy(edited.feeds[0].name, "Study");
+    assert(!reconnectRequired(base, edited));
+    assert(result.fresh(3701000, edited.feeds[0].ttl));
+    assert(!result.fresh(3701000, base.feeds[0].ttl));
+    strcpy(edited.feeds[0].field, "humidity");
+    assert(reconnectRequired(base, edited));
+    edited = base;
+    strcpy(edited.feeds[3].topic, "weather");
+    assert(reconnectRequired(base, edited));
+    edited = base;
+    ++edited.port;
+    assert(reconnectRequired(base, edited));
+    edited = base;
+    strcpy(edited.ssid, "another-network");
+    assert(reconnectRequired(base, edited));
+  }
   strcpy(s.admin, "test-only");
   strcpy(s.ssid, "wifi");
   strcpy(s.key, "not-a-real-key");

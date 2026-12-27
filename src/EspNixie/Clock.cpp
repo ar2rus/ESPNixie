@@ -608,9 +608,7 @@ void save() {
     web.send(400);
     return;
   }
-  // Wi-Fi, service credentials and MQTT subscriptions require a clean reconnect.
-  bool reboot = memcmp(&config, next.get(), offsetof(Settings, utc)) != 0 ||
-                memcmp(&config.mqtt, &next->mqtt, offsetof(Settings, active) - offsetof(Settings, mqtt)) != 0;
+  bool reboot = reconnectRequired(config, *next);
   bool weatherQueryChanged = config.lat != next->lat || config.lon != next->lon ||
                              config.radius != next->radius || config.limit != next->limit ||
                              config.requiredSensor != next->requiredSensor || strcmp(config.key, next->key);
