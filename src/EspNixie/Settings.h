@@ -83,7 +83,8 @@ struct Settings {
   uint8_t alarmHour = 7, alarmMinute = 0;
   // The v3 checksum used to start here. Keep the v3 prefix byte-for-byte.
   uint8_t requiredSensor = RequireTemperature;
-  uint8_t reserved[3]{};
+  // Reserved (zeroed) in the first v4 firmware. Keep the v4 CRC and OTA rollback compatible.
+  uint8_t ugmsMode = 0, ugmsHeight = 0, ugmsPoll = 10;
   uint32_t checksum = 0;
   void importDurations() {
     for (int i = 0; i < profiles; i++)
@@ -101,6 +102,7 @@ struct Settings {
   }
 };
 static_assert(offsetof(Settings, requiredSensor) == 1704, "v3 EEPROM layout changed");
+static_assert(offsetof(Settings, checksum) == 1708, "v4 EEPROM layout changed");
 static_assert(sizeof(Settings) <= 4096, "EEPROM sector overflow");
 static_assert(std::is_trivially_copyable<Settings>::value, "Settings must have a stable byte representation");
 
@@ -133,6 +135,10 @@ template <class Digest> bool restoreSettings(Settings &out, const uint8_t *src, 
   }
   if (version < currentVersion)
     out.requiredSensor = RequireTemperature;
+  if (version < currentVersion || !out.ugmsPoll) {
+    out.ugmsMode = out.ugmsHeight = 0;
+    out.ugmsPoll = 10;
+  }
   out.checksum = version != currentVersion ? 0 : checksum;
   return true;
 }
@@ -249,6 +255,12 @@ inline bool settingsJson(JsonDocument &doc, Settings &s, bool write) {
   // A pre-v4 client may omit the field. Keep the current selection on save.
   if (write || root["requiredSensor"].is<JsonVariant>())
     NUM(requiredSensor, AnyWeatherSensor, RequirePressure);
+  if (write || root["ugmsMode"].is<JsonVariant>())
+    NUM(ugmsMode, 0, 3);
+  if (write || root["ugmsHeight"].is<JsonVariant>())
+    NUM(ugmsHeight, 0, 255);
+  if (write || root["ugmsPoll"].is<JsonVariant>())
+    NUM(ugmsPoll, 5, 30);
   NUM(mqtt, 0, 1);
   NUM(controlEnabled, 0, 1);
   NUM(remoteReboot, 0, 1);

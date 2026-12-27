@@ -2,6 +2,7 @@
 #include <iostream>
 #include <string>
 #include "RoomProbe.h"
+#include "Ugms.h"
 #include "Control.h"
 #include "WebTransfer.h"
 #include "Signal.h"
@@ -172,7 +173,70 @@ static void testSignalMatch() {
   m.consider(full.c_str(), reinterpret_cast<const uint8_t *>(full.data()), 32, -51, 1);
   assert(m.name[32] == 0 && m.name == full);
 }
+void testUgms() {
+  using namespace ugms;
+  assert(utcStamp("2026-12-27T17:00:00Z") == 1798390800);
+  assert(utcStamp("2024-02-29T00:00:00Z") == 1709164800);
+  for (const char *v : {"", "2026-02-29T17:00:00Z", "2026-12-27T24:00:00Z", "2026-12-27T17:00:00"})
+    assert(!utcStamp(v));
+  const uint32_t base = 1798390800;
+  string json = R"({"data":{"station":{"54":{"number":28900,"data_last":{
+      "88":{"point_at":"2026-12-27T17:10:00Z","value":265.25,"created_at":"2026-12-27T17:18:00Z"},
+      "87":{"point_at":"2026-12-27T17:10:00Z","value":83},
+      "84":{"point_at":"2026-12-27T17:10:00Z","value":101330},
+      "18":{"point_at":"2026-12-27T17:00:00Z","value":271.15},
+      "28":{"point_at":"2026-12-27T17:00:00Z","value":101320},
+      "30":{"point_at":"2026-12-27T17:15:00Z","value":103130}
+    }}}},"status":{"timezone":4}})";
+  Buffer input{json};
+  Snapshot current;
+  assert(current.parse(input, 0, base + 900) == 0 && input.pos == json.size());
+  Buffer incomplete{json.substr(0, json.size() - 3)}, other{json}, stale{json};
+  assert(current.parse(incomplete, 0, base + 900) == -1);
+  assert(current.parse(other, 1, base + 900) == -2);
+  assert(current.parse(stale, 0, base + 600 + ttl) == -3);
+  assert(current.data[0].stamp == base + 600 && current.data[2].raw == 101330);
+  Stations all;
+  Settings settings;
+  assert(all.pending(settings, 10000) < 0);
+  settings.ugmsMode = 1;
+  assert(all.pending(settings, 10000) == 0);
+  auto &ogms = all.sites[0];
+  ogms.polled = true;
+  ogms.started = 10000;
+  assert(all.pending(settings, 10001) == 1);
+  settings.ugmsMode = 2;
+  assert(all.pending(settings, 609999) == -1 && all.pending(settings, 610000) == 0);
+  ogms.merge(current, 0, 105, 10000, base + 900);
+  assert(ogms.readings[0].value == -7.9f && ogms.readings[1].value == 83);
+  assert(ogms.readings[2].value == 763.1f);
+  ogms.pressureAt(0, 110);
+  assert(ogms.readings[2].value == 762.6f);
+  Snapshot older;
+  older.data[0] = {base, 273.15f};
+  ogms.merge(older, 0, 105, 11000, base + 901);
+  ogms.merge(current, 0, 105, 12000, base + 902);
+  assert(ogms.readings[0].value == -7.9f && ogms.readings[0].received == 10000);
+  assert(ogms.readings[0].age(12000) == 302);
+  Buffer port{R"({"data":{"station":{"45":{"number":28911,"data_last":{
+    "18":{"point_at":"2026-12-27T17:20:00Z","value":265.45},
+    "87":{"point_at":"2026-12-27T17:20:00Z","value":101},
+    "28":{"point_at":"2026-12-27T17:20:00Z","value":102660},
+    "84":{"point_at":"2026-12-27T18:20:00Z","value":101440}
+  }}}}})"};
+  Snapshot river;
+  assert(!river.parse(port, 1, base + 1200));
+  all.sites[1].merge(river, 1, 105, 310000, base + 1200);
+  assert(all.sites[1].readings[2].value == 763.3f);
+  assert(all.pick(0, 1, 310000) == 1 && all.pick(1, 1, 310000) == 0);
+  assert(all.pick(0, 2, 310000) == 0 && all.pick(1, 3, 310000) == -1);
+  assert(all.pick(2, 0, 310000) == -1 && all.pick(0, 1, 5710000) == -1);
+  ogms.expire(310000, base + 590);
+  assert(!ogms.saved.data[0].stamp && !ogms.readings[0].valid);
+}
+
 int main() {
+  testUgms();
   testSignalMatch();
   testHttpTransfer();
   testRoom();
@@ -372,6 +436,19 @@ int main() {
   JsonDocument d;
   assert(settingsJson(d, s, true));
   assert(d["requiredSensor"] == 1);
+  assert(d["ugmsMode"] == 0 && d["ugmsPoll"] == 10);
+  d["ugmsMode"] = 4;
+  assert(!settingsJson(d, s, false));
+  d["ugmsMode"] = 1;
+  d["ugmsPoll"] = 4;
+  assert(!settingsJson(d, s, false));
+  d["ugmsPoll"] = 15;
+  d["ugmsHeight"] = 105;
+  assert(settingsJson(d, s, false));
+  d.remove("ugmsMode");
+  d.remove("ugmsPoll");
+  d.remove("ugmsHeight");
+  assert(settingsJson(d, s, false) && s.ugmsMode == 1 && s.ugmsPoll == 15 && s.ugmsHeight == 105);
   const char *filters[] = {"[1,2,3]", "[1]", "[2]", "[3]"};
   for (int type = 0; type <= 3; ++type) {
     d["requiredSensor"] = type;
@@ -427,6 +504,14 @@ int main() {
   assert(!boot.sequences[1].steps[0].enabled && boot.sequences[1].steps[0].seconds == 99 &&
          boot.sequences[1].steps[0].source == 8);
   assert(boot.requiredSensor == RequireHumidity);
+  assert(boot.ugmsMode == 1 && boot.ugmsPoll == 15 && boot.ugmsHeight == 105);
+  Settings oldV4 = s;
+  oldV4.ugmsMode = oldV4.ugmsHeight = oldV4.ugmsPoll = 0;
+  auto bytesV4 = reinterpret_cast<const uint8_t *>(&oldV4);
+  oldV4.checksum = digest(bytesV4, offsetof(Settings, checksum));
+  assert(restoreSettings(boot, bytesV4, sizeof oldV4, digest));
+  assert(!boot.ugmsMode && boot.ugmsPoll == 10 && boot.requiredSensor == RequireHumidity);
+  assert(!strcmp(boot.key, s.key));
   constexpr size_t v3Length = offsetof(Settings, requiredSensor);
   static_assert(v3Length == 1704, "v3 layout");
   uint8_t v3[v3Length + 4];

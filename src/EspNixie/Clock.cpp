@@ -427,12 +427,17 @@ void status() {
   d["weatherAt"] = gotWeather ? lastGood : 0;
   if (config.weather && net == Online && validTime(time(nullptr)))
     d["pollIn"] = (pollWaitMs(now) + 999) / 1000;
+  ugmsStatus(d, now);
   auto list = d["values"].to<JsonArray>();
   for (int i = 0; i < channels; i++) {
     auto o = list.add<JsonObject>();
     if (readings[i].valid) {
       o["v"] = readings[i].value;
       o["age"] = readings[i].age(now);
+    }
+    if (i < 3 && ugmsSelected[i] >= 0) {
+      o["ugms"] = ugms::ids[ugmsSelected[i]];
+      continue;
     }
     if (i < 3 && selected[i] >= 0)
       o["station"] = weather.list[selected[i]].id;
@@ -522,6 +527,12 @@ void save() {
   } else {
     if (config.pin[2] != next->pin[2])
       pressure = {};
+    for (int i = 0; i < 2; i++) {
+      if (!ugms::enabled(i, next->ugmsMode))
+        samara.sites[i] = {};
+      else if (config.ugmsHeight != next->ugmsHeight)
+        samara.sites[i].pressureAt(i, next->ugmsHeight);
+    }
     config = *next;
     setTZ(zoneRule());
     if (weatherQueryChanged || !config.weather)

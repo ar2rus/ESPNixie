@@ -131,6 +131,26 @@ const assert = require('node:assert/strict');
       });
       assert.match(await page.innerText('#details'), /Ищем барометр/);
       await page.evaluate(() => refresh());
+      assert.equal(await page.inputValue('#ugmsMode'), '1');
+      assert.equal(await page.locator('#observations .card').count(), 2);
+      assert.match(await page.innerText('#observations'), /Самара ОГМС/);
+      assert.match(await page.innerText('#observations'), /Речпорт/);
+      await page.fill('#ugmsHeight', '120');
+      await page.fill('#ugmsPoll', '15');
+      await page.selectOption('#ugmsMode', '3');
+      await page.click('button.primary');
+      await page.waitForFunction(
+        () => !working && demo.settings.ugmsMode === 3 && state.values[2].ugms === 45,
+      );
+      assert.equal(await page.locator('#observations .card').count(), 1);
+      assert.equal(await page.inputValue('#ugmsHeight'), '120');
+      assert.equal(await page.inputValue('#ugmsPoll'), '15');
+      assert.equal(await page.evaluate(() => state.values[1].station), 101);
+      await page.screenshot({ path: 'build/weather-' + width + '.png' });
+      await page.selectOption('#ugmsMode', '0');
+      await page.click('button.primary');
+      await page.waitForFunction(() => !working && demo.settings.ugmsMode === 0 && !state.values[2].ugms);
+      assert.equal(await page.locator('#observations .card').count(), 0);
       assert.equal(await page.inputValue('#requiredSensor'), '1');
       assert.equal(await page.locator('#places button').count(), 4);
       for (const [sensor, count] of [

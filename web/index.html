@@ -661,6 +661,18 @@
         color: #e3c9b0;
         background: #34291f;
       }
+      #observations:not(:empty) {
+        margin-top: 16px;
+      }
+      #observations > small,
+      #observations > .card:only-of-type {
+        grid-column: 1 / -1;
+      }
+      @media (min-width: 851px) {
+        .fields.ugms {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
       @media (max-width: 850px) {
         .split {
           grid-template-columns: 1fr;
@@ -885,7 +897,7 @@
         'Денвер',
         'Лос-Анджелес',
       ];
-      const tabs = ['Обзор', 'Профили', 'Narodmon', 'MQTT', 'Сеть и время', 'Диагностика'];
+      const tabs = ['Обзор', 'Профили', 'Погода', 'MQTT', 'Сеть и время', 'Диагностика'];
       const names = ['На улице', 'Влажность', 'Давление', 'В корпусе'],
         units = ['°C', '%', 'мм рт. ст.', '°C'];
       let cfg,
@@ -1287,8 +1299,8 @@
         return (
           opt(0, 'Время') +
           opt(4, 'DS18B20 · В корпусе') +
-          '<optgroup label="Narodmon">' +
-          ['Температура', 'Влажность', 'Давление'].map((n, i) => opt(1 + i, 'Narodmon · ' + n)).join('') +
+          '<optgroup label="Погода">' +
+          ['Температура', 'Влажность', 'Давление'].map((n, i) => opt(1 + i, 'Погода · ' + n)).join('') +
           '</optgroup>' +
           (items || custom ? '<optgroup label="MQTT">' + items + custom + '</optgroup>' : '')
         );
@@ -1369,9 +1381,79 @@
       }
       const stationFilters = ['Любой из трёх', 'Температура', 'Влажность', 'Давление'];
       const rules = ['Ближайшая станция', 'Второй минимум', 'Средняя', 'Средняя без экстремумов'];
+      const stationName = (id) => (id === 54 ? 'Самара ОГМС' : 'Речпорт');
+      function ugmsForm() {
+        return (
+          '<section><div class="top"><h2>Приволжское УГМС</h2><a href="https://www.pogoda-sv.ru/hydrometeocenter/meteodata/" target="_blank" rel="noopener noreferrer">Карта УГМС ↗</a></div>' +
+          '<div class="fields ugms"><label>Приоритетные станции' +
+          options(
+            'ugmsMode',
+            ['УГМС выключено', 'Обе · по свежести', 'Самара ОГМС', 'Речпорт'],
+            cfg.ugmsMode ?? 0,
+          ) +
+          '</label>' +
+          num('ugmsHeight', 'Высота часов над морем, м', cfg.ugmsHeight ?? 0, 0, 255) +
+          num('ugmsPoll', 'Интервал опроса УГМС, мин', cfg.ugmsPoll ?? 10, 5, 30) +
+          '</div><p class="hint">Часы выбирают самый свежий замер для каждого показания. Если его нет или прошло 90 минут, берут данные Narodmon. Для поправки давления укажите высоту с учётом этажа.</p>' +
+          '<div id="observations" class="grid"></div></section>'
+        );
+      }
+      function ugmsHealth(site) {
+        if (!state.epoch) return 'Ждём установки времени';
+        if (site.pollAge == null) return 'Ожидание опроса';
+        if (site.http !== 200) return 'HTTP / сеть ' + site.http;
+        return (
+          { '-1': 'Ошибка JSON', '-2': 'Другая станция', '-3': 'Нет свежих замеров', '-5': 'Неполный ответ' }[
+            site.error
+          ] || (site.error ? 'Ошибка запроса' : 'Получено ' + age(site.pollAge) + ' назад')
+        );
+      }
+      function observations(sites) {
+        return (
+          sites
+            .map((site) => {
+              const url =
+                'https://measdata.pogoda-sv.ru/api/v1/data/data?data_last=True&station_response_key=id&meas_response_key=id&timezone=4&station_id=' +
+                site.id;
+              const rows = site.values.map((v, i) => {
+                const time = v.at && new Date((v.at + state.utc * 60) * 1000).toISOString().slice(11, 16);
+                return [
+                  ['Температура', 'Влажность', 'Давление'][i],
+                  v.v == null
+                    ? '—'
+                    : fmt(i, v.v) +
+                      ' ' +
+                      units[i] +
+                      ' · ' +
+                      time +
+                      (state.values[i].ugms === site.id ? ' ✓' : ''),
+                ];
+              });
+              const pa = site.values[2].pa;
+              if (pa) rows.push(['Без поправки', fmt(2, pa * 0.0075006168) + ' мм рт. ст.']);
+              return (
+                '<div class="card"><div class="top"><strong>' +
+                stationName(site.id) +
+                (site.id === 54 ? ' · 136 м' : ' · 37 м') +
+                '</strong><a target="_blank" rel="noopener noreferrer" href="' +
+                esc(url) +
+                '">JSON ↗</a></div><small>' +
+                esc(ugmsHealth(site)) +
+                '</small>' +
+                pairs(rows) +
+                '</div>'
+              );
+            })
+            .join('') +
+          (sites.length
+            ? '<small>✓ Выбрано для часов · время измерения в часовом поясе устройства</small>'
+            : '')
+        );
+      }
       function weatherForm() {
         return (
-          '<section><div class="top"><h2>Публичные станции</h2>' +
+          ugmsForm() +
+          '<section><div class="top"><h2>Narodmon</h2>' +
           field('weather', 'Получать данные', cfg.weather, 'checkbox') +
           '</div><div class="fields">' +
           secret('key', 'Ключ API Narodmon', cfg.hasKey) +
@@ -1384,14 +1466,14 @@
           options('rule', rules, cfg.temperatureMode) +
           '</label></div>' +
           `<p class="hint"><a href="https://narodmon.ru/appdoc" target="_blank" rel="noopener noreferrer">Narodmon</a> отбирает станции с выбранным датчиком. Остальные показания этих станций тоже доступны. «Любой из трёх» включает станции хотя бы с одним из этих датчиков. Число станций ограничено лимитом приложения.</p>
-          <p class="hint">Средняя учитывает все свежие показания. Без экстремумов исключаем одно минимальное и одно максимальное значение. Если показаний меньше трёх, берём обычную среднюю. Закреплённая станция имеет приоритет.</p></section>
+          <p class="hint">Средняя учитывает все свежие показания. Без экстремумов исключаем одно минимальное и одно максимальное значение. Если показаний меньше трёх, берём обычную среднюю. Закрепление действует внутри Narodmon.</p></section>
           <section><div class="top"><h2>Станции рядом</h2><button type="button" id="reload">Обновить список</button></div><p class="hint" id="stationSummary"></p>
           <div class="row mapTools"><button type="button" id="locate" aria-pressed="false">Указать мою точку</button><button type="button" id="centerMap">К центру</button><small id="mapHint"></small></div>
           <div class="grid"><div id="radar"><div id="tiles"></div><div id="markers"></div><div class="zoom"><button type="button" id="zoomIn" aria-label="Приблизить">＋</button><button type="button" id="zoomOut" aria-label="Отдалить">−</button></div><a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div><div id="places"></div></div>
           <details><summary>Координаты центра поиска</summary><div class="fields">${num('lat', 'Широта', cfg.lat, -90, 90, 'any')}${num('lon', 'Долгота', cfg.lon, -180, 180, 'any')}</div></details><div id="pick"></div><div class="fields" id="pins"></div></section>
-          <section><div class="top"><h2>Последний ответ</h2><a id="raw" target="_blank" rel="noopener" href="/api/narodmon/response">Открыть HTTP-ответ ↗</a></div>
+          <section><div class="top"><h2>Ответ Narodmon</h2><a id="raw" target="_blank" rel="noopener" href="/api/narodmon/response">Открыть HTTP-ответ ↗</a></div>
           <div id="details"></div>
-          <p class="hint">Если в профиле включено давление, но его нет у станций на карте, часы выделят один из плановых опросов на поиск барометра. Карта и выбор температуры при этом сохраняются. Давление действительно один час с момента измерения.</p>
+          <p class="hint">Если в профиле включено давление, но его нет у станций на карте, часы выделят один из плановых опросов на поиск барометра. Карта и выбор температуры при этом сохраняются. Давление Narodmon действительно один час с момента измерения.</p>
           <p class="hint">Сохранены код, основные заголовки и первые 16 КиБ тела ответа. Просмотр не запрашивает данные повторно.</p></section>`
         );
       }
@@ -1943,6 +2025,14 @@
           s.ip;
         $('network').className = s.network === 'online' ? '' : 'warn';
         $('saveState').textContent = s.saveError ? 'Ошибка записи' : s.dirty ? 'Сохраняем…' : '';
+        const sites = s.ugms || [];
+        const ugms = !cfg.ugmsMode
+          ? 'Выключено'
+          : sites
+              .filter((site) => s.values.some((v) => v.ugms === site.id))
+              .map((site) => stationName(site.id))
+              .join(' · ') ||
+            (sites.some((site) => site.pollAge != null) ? 'Нет свежих замеров' : 'Ожидание опроса');
         const pressure = s.values[2];
         const pressureLabel =
           pressure.pressureSource === 'lookup'
@@ -1969,13 +2059,11 @@
           ['Последний запрос к API', s.pressureLookup ? 'Поиск барометра' : 'Основные станции'],
           ['Обновление карты', age(s.goodAge)],
           [
-            'Давление',
+            'Давление на часах',
             pressure.v != null
               ? fmt(2, pressure.v) +
                 ' мм рт. ст. · ' +
-                pressureLabel +
-                ' № ' +
-                pressure.station +
+                (pressure.ugms ? stationName(pressure.ugms) : pressureLabel + ' № ' + pressure.station) +
                 ' · ' +
                 age(pressure.age)
               : s.pressureNext
@@ -2040,13 +2128,15 @@
                   '</span></div><small>' +
                   (v.v == null
                     ? 'Нет данных'
-                    : (v.station
-                        ? (i === 2 ? pressureLabel : 'Narodmon') + ' · № ' + v.station
-                        : i < 3
-                          ? rules[v.temperatureMode] || 'Narodmon'
-                          : i === 3
-                            ? 'DS18B20'
-                            : 'MQTT') +
+                    : (v.ugms
+                        ? stationName(v.ugms)
+                        : v.station
+                          ? (i === 2 ? pressureLabel : 'Narodmon') + ' · № ' + v.station
+                          : i < 3
+                            ? rules[v.temperatureMode] || 'Narodmon'
+                            : i === 3
+                              ? 'DS18B20'
+                              : 'MQTT') +
                       ' · ' +
                       age(v.age)) +
                   '</small></div>',
@@ -2057,6 +2147,7 @@
               'В профиле только время. Посмотреть данные можно через «Все источники».';
           $('details').innerHTML =
             diag('Источники', [
+              ['УГМС', ugms],
               ['Narodmon', health],
               ['MQTT', mq],
               ['DS18B20', probeState(s)],
@@ -2067,6 +2158,7 @@
               ['Без перезагрузки', age(s.uptime)],
             ]);
         } else if (page === 2) {
+          $('observations').innerHTML = observations(sites);
           $('details').innerHTML = pairs(nm);
           if (shownWeather !== s.weatherAt) loadStations();
           const wait =
@@ -2095,6 +2187,16 @@
           $('details').innerHTML =
             '<div class="grid">' +
             diag('Развёртка ламп', scan) +
+            sites
+              .map((site) =>
+                diag(stationName(site.id), [
+                  ['УГМС', ugmsHealth(site)],
+                  ['Запрос', (site.duration ?? 0) + ' мс · ' + (site.bytes ?? 0) + ' Б'],
+                  ['Пик развёртки', (site.peak ?? 0) + ' мкс'],
+                  ['Задержки', site.late ?? 0],
+                ]),
+              )
+              .join('') +
             diag('Narodmon', nm) +
             diag('Система', [
               ['Свободно RAM', s.heap + ' Б'],
@@ -2121,7 +2223,7 @@
               ['Загрузки / из кеша', (s.uiTransfers ?? 0) + ' / ' + (s.uiCached ?? 0)],
               ['Прервано передач', s.shortTransfers ?? 0],
             ]) +
-            '</div><p class="hint">Задержкой считается пауза между переключениями ламп дольше 3,75 мс. Показатели загрузки относятся к последнему запросу Narodmon.</p>';
+            '</div><p class="hint">Задержкой считается пауза между переключениями ламп дольше 3,75 мс. В разделе развёртки указана загрузка Narodmon. Для каждой станции УГМС есть отдельные показатели.</p>';
       }
       function getSettings() {
         const next = JSON.parse(JSON.stringify(cfg));
@@ -2145,6 +2247,9 @@
           for (const k of [
             'key',
             'clearKey',
+            'ugmsMode',
+            'ugmsHeight',
+            'ugmsPoll',
             'weather',
             'radius',
             'lat',

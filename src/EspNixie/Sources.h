@@ -1,5 +1,6 @@
 #pragma once
 #include "RoomProbe.h"
+#include "Ugms.h"
 extern Settings config;
 extern Reading readings[channels];
 extern Weather weather;
@@ -23,3 +24,7 @@ extern char responseHeaders[256];
 void clearWeather();
 void lineStatus(JsonDocument &d);
 extern uint32_t headerMs, bodyMs;
+
+extern int ugmsSelected[3];
+extern ugms::Stations samara;
+void ugmsStatus(JsonDocument &d, uint32_t now);

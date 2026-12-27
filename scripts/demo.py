@@ -6,7 +6,7 @@ base = Path(__file__).resolve().parents[1]
 html=(base/'web/index.html').read_text()
 cfg=dict(alarmHour=7,alarmMinute=0,alarmEnabled=False,adminEnabled=False,ssid="Home", dhcp=True, admin="",ota="",ip="",mask="255.255.255.0",
          gateway="",dns="",ntp="pool.ntp.org",utc=240,zone=4,weather=True,key="",lat=53.20,lon=50.15,
-         radius=10,limit=20,poll=150,requiredSensor=1,temperatureMode=1,pin=[0,0,0],mqtt=True,controlEnabled=True,remoteReboot=False,base='home/espnixie-demo',host="broker.local",
+         radius=10,limit=20,poll=150,ugmsMode=1,ugmsHeight=100,ugmsPoll=10,requiredSensor=1,temperatureMode=1,pin=[0,0,0],mqtt=True,controlEnabled=True,remoteReboot=False,base='home/espnixie-demo',host="broker.local",
          user="",password="",port=1883,active=0,hasAdmin=True,hasPass=True,hasKey=True,
          hasPassword=False,hasOta=False)
 cfg['pass']=''
@@ -154,6 +154,17 @@ window.fetch=async (url,options)=>{
    if(second)available.sort((a,b)=>a.values[0].v-b.values[0].v);
    const v=c.pin[i]?available.find(t=>t.id===c.pin[i]):available[second?1:0];
    s.values[i]=v?{...v.values[i],station:v.id}:{};
+  }
+  s.ugms=[];
+  if(s.epoch && c.ugmsMode){
+   for(const [id,mode,height,pa,temp,humidity,age] of [[54,2,136,101330,-7.9,83,840],[45,3,37,102660,-7.7,null,2040]]){
+    if(c.ugmsMode!==1&&c.ugmsMode!==mode)continue;
+    const at=s.epoch-age;
+    const p=Math.round(pa*0.075006168*Math.exp(-9.80665*(c.ugmsHeight-height)/(287.05*(temp+273.15))))/10;
+    const values=[{v:temp,at},humidity==null?{}:{v:humidity,at},{v:p,at,pa}];
+    s.ugms.push({id,values,http:200,error:0,duration:630,bytes:id===54?39707:12496,peak:2512,late:0,pollAge:56});
+    values.forEach((v,i)=>{if(v.v!=null&&!s.values[i].ugms)s.values[i]={ugms:id,v:v.v,age}});
+   }
   }
  }
  return Response.json(demo[key])

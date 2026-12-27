@@ -11,6 +11,8 @@
 
 Reading readings[channels];
 Weather weather;
+ugms::Stations samara;
+int ugmsSelected[3] = {-1, -1, -1};
 PressureCache pressure;
 bool pressureLookup;
 int selected[3] = {-1, -1, -1};
@@ -167,9 +169,12 @@ struct NetworkReader {
   uint8_t bytes[256];
   int offset = 0, size = 0;
   bool timedOut = false;
-  NetworkReader(WiFiClient &input, int n) : input(input), length(n), started(millis()) {}
+  uint32_t &count;
+  ResponsePreview *diagnostic;
+  NetworkReader(WiFiClient &input, int n, uint32_t &count, ResponsePreview *diagnostic = nullptr)
+      : input(input), length(n), started(millis()), count(count), diagnostic(diagnostic) {}
   int read() {
-    if ((length >= 0 && pollBytes >= uint32_t(length)) || pollBytes >= 65536 || timedOut)
+    if ((length >= 0 && count >= uint32_t(length)) || count >= 65536 || timedOut)
       return -1;
     if (offset == size) {
       offset = size = 0;
@@ -190,8 +195,9 @@ struct NetworkReader {
       } while (!size);
     }
     const int c = bytes[offset++];
-    preview.append(c);
-    ++pollBytes;
+    if (diagnostic)
+      diagnostic->append(c);
+    ++count;
     return c;
   }
 };
@@ -240,7 +246,7 @@ static void pollWeather() {
           n + strlen(name) + value.length() + 4 < sizeof responseHeaders)
         snprintf(responseHeaders + n, sizeof responseHeaders - n, "%s: %s\r\n", name, value.c_str());
     }
-    NetworkReader source{http.getStream(), http.getSize()};
+    NetworkReader source{http.getStream(), http.getSize(), pollBytes, &preview};
     std::unique_ptr<Weather> candidate;
     if (httpCode == 200) {
       candidate.reset(new (std::nothrow) Weather);
@@ -274,6 +280,79 @@ static void pollWeather() {
   http.end();
 }
 
+static void pollUgms(int i) {
+  auto &site = samara.sites[i];
+  site.polled = true;
+  site.started = millis();
+  site.bytes = site.http = site.error = 0;
+  BearSSL::X509List ca(UGMS_CA);
+  BearSSL::WiFiClientSecure client;
+  static BearSSL::Session session;
+  client.setSession(&session);
+  client.setTrustAnchors(&ca);
+  client.setBufferSizes(4096, 1024);
+  HTTPClient http;
+  http.useHTTP10(true);
+  http.setTimeout(4500);
+  http.setUserAgent(F("ESPNixie"));
+  String path = F("/api/v1/data/data?data_last=True&station_response_key=id&meas_response_key=id&timezone=4&station_id=");
+  path += String(ugms::ids[i]);
+  if (!http.begin(client, "measdata.pogoda-sv.ru", 443, path, true)) {
+    site.error = -4;
+    return;
+  }
+  site.http = http.GET();
+  if (site.http == 200) {
+    NetworkReader source{http.getStream(), http.getSize(), site.bytes};
+    ugms::Snapshot snapshot;
+    if (source.length > 65536)
+      site.error = -5;
+    else {
+      site.error = snapshot.parse(source, i, time(nullptr));
+      int c;
+      while ((c = source.read()) >= 0)
+        if (c != ' ' && c != '\r' && c != '\n' && c != '\t')
+          site.error = -1;
+      if (source.timedOut || (source.length >= 0 ? uint32_t(source.length) != site.bytes
+                                                 : site.bytes >= 65536))
+        site.error = -5;
+      if (!site.error)
+        site.merge(snapshot, i, config.ugmsHeight, millis(), time(nullptr));
+    }
+  }
+  http.end();
+}
+
+void ugmsStatus(JsonDocument &d, uint32_t now) {
+  auto list = d["ugms"].to<JsonArray>();
+  for (int i = 0; i < 2; ++i) {
+    if (!ugms::enabled(i, config.ugmsMode))
+      continue;
+    const auto &site = samara.sites[i];
+    auto o = list.add<JsonObject>();
+    o["id"] = ugms::ids[i];
+    if (site.polled) {
+      o["pollAge"] = (now - site.started) / 1000;
+      o["http"] = site.http;
+      o["error"] = site.error;
+      o["duration"] = site.duration;
+      o["bytes"] = site.bytes;
+      o["peak"] = site.peak;
+      o["late"] = site.late;
+    }
+    auto values = o["values"].to<JsonArray>();
+    for (int t = 0; t < 3; ++t) {
+      auto v = values.add<JsonObject>();
+      if (site.readings[t].valid) {
+        v["v"] = site.readings[t].value;
+        v["at"] = site.saved.data[t].stamp;
+        if (t == 2)
+          v["pa"] = site.saved.data[t].raw;
+      }
+    }
+  }
+}
+
 void selectWeather(uint32_t now) {
   for (int i = 0; i < 3; i++) {
     selected[i] = config.weather ? weather.pick(i, config, now, &readings[i]) : -1;
@@ -283,6 +362,18 @@ void selectWeather(uint32_t now) {
   pressure.reading.expire(now, weatherTtl[2]);
   if (selected[2] < 0 && pressure.usable(config, now))
     readings[2] = pressure.reading;
+  if (config.ugmsMode) {
+    uint32_t epoch = time(nullptr);
+    for (auto &site : samara.sites)
+      site.expire(now, epoch);
+  }
+  for (int t = 0; t < 3; ++t) {
+    const int i = ugmsSelected[t] = samara.pick(t, config.ugmsMode, now);
+    if (i >= 0) {
+      readings[t] = samara.sites[i].readings[t];
+      selected[t] = -1;
+    }
+  }
 }
 
 uint32_t pollWaitMs(uint32_t now) {
@@ -320,7 +411,25 @@ void sourcesTick(bool online, bool allowPoll) {
   }
   if (online)
     serviceCommands();
-  if (online && allowPoll && config.weather && validTime(time(nullptr)) && !pollWaitMs(now)) {
+  // Give HTTP, OTA and MQTT a chance between blocking HTTPS transactions.
+  static uint32_t finished;
+  static bool coolingDown;
+  if (coolingDown && due(now, finished, 7000))
+    coolingDown = false;
+  const bool canPoll = online && allowPoll && !coolingDown && validTime(time(nullptr));
+  const int station = canPoll && now >= 10000 ? samara.pending(config, now) : -1;
+  if (station >= 0) {
+    auto &site = samara.sites[station];
+    uint32_t late = tubes::lateCount();
+    tubes::resetPeak();
+    pollUgms(station);
+    site.duration = millis() - site.started;
+    site.peak = tubes::peakUs();
+    site.late = tubes::lateCount() - late;
+    tubes::resetPeak();
+    finished = millis();
+    coolingDown = true;
+  } else if (canPoll && config.weather && !pollWaitMs(now)) {
     polled = true;
     lastPoll = millis();
     uint32_t late = tubes::lateCount();
@@ -332,6 +441,8 @@ void sourcesTick(bool online, bool allowPoll) {
     pollGap = tubes::peakUs();
     pollLate = tubes::lateCount() - late;
     tubes::resetPeak();
+    finished = millis();
+    coolingDown = true;
   }
   now = millis();
   if (due(now, weather.received, weatherTtl[0] * 1000))
