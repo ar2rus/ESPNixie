@@ -3,6 +3,8 @@
 extern Settings config;
 extern Reading readings[channels];
 extern Weather weather;
+extern PressureCache pressure;
+extern bool pressureLookup;
 extern RoomProbe room;
 extern int selected[3];
 extern uint32_t lastPoll, pollDuration, pollGap, pollLate, lastGood, pollBytes, invalidMessages,
@@ -18,6 +20,6 @@ void publishChanges();
 
 extern ResponsePreview preview;
 extern char responseHeaders[256];
-void clearResponse();
+void clearWeather();
 void lineStatus(JsonDocument &d);
 extern uint32_t headerMs, bodyMs;

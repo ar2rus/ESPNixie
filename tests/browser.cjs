@@ -117,6 +117,20 @@ const assert = require('node:assert/strict');
         document.querySelector('#places').textContent.includes('Updated station'),
       );
       assert((await page.locator('#stationSummary').innerText()).includes('10 км'));
+      await page.evaluate(() => {
+        state.pressureLookup = true;
+        state.values[2] = { station: 42, pressureSource: 'lookup', age: 480, v: 771.4 };
+        update();
+      });
+      assert.match(await page.innerText('#details'), /771,4 мм рт. ст. · Отдельный барометр № 42 · 8 мин/);
+      await page.evaluate(() => {
+        state.pressureLookup = false;
+        state.pressureNext = true;
+        state.values[2] = {};
+        update();
+      });
+      assert.match(await page.innerText('#details'), /Ищем барометр/);
+      await page.evaluate(() => refresh());
       assert.equal(await page.inputValue('#requiredSensor'), '1');
       assert.equal(await page.locator('#places button').count(), 4);
       for (const [sensor, count] of [
@@ -137,7 +151,7 @@ const assert = require('node:assert/strict');
         assert.equal(await page.inputValue('#requiredSensor'), sensor);
         assert.equal(await page.inputValue('#rule'), '1');
         assert.equal(
-          (await page.getByText('Барометр', { exact: false }).count()) > 0,
+          (await page.locator('#places').getByText('Барометр', { exact: false }).count()) > 0,
           ['0', '3'].includes(sensor),
         );
       }

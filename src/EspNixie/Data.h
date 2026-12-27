@@ -300,6 +300,40 @@ struct Weather {
   }
 };
 
+// A successful temperature query can omit all barometers. Retain one pressure
+// with its original measurement age, independently of the primary station list.
+struct PressureCache {
+  Reading reading;
+  uint32_t station = 0;
+  bool separate = false;
+
+  bool usable(const Settings &s, uint32_t now) const {
+    return s.weather && (!s.pin[2] || s.pin[2] == station) && reading.fresh(now, weatherTtl[2]);
+  }
+  void remember(const Weather &response, const Settings &s, uint32_t now, bool lookup) {
+    int index = response.pick(2, s, now);
+    if (index < 0)
+      return;
+    const auto &st = response.list[index];
+    if (station == st.id && usable(s, now) && reading.age(now) < st.values[2].age(now))
+      return;
+    reading = st.values[2];
+    station = st.id;
+    separate = lookup;
+  }
+  bool shouldSearch(const Weather &primary, const Settings &s, uint32_t now, bool previousLookup) const {
+    // Spend a normal poll slot. Always return to the primary filter next time.
+    if (!s.weather || previousLookup || !primary.count || s.requiredSensor == RequirePressure ||
+        primary.pick(2, s, now) >= 0 || (usable(s, now) && reading.age(now) < 900))
+      return false;
+    const Sequence &seq = s.sequences[s.active];
+    for (int i = 0; i < seq.count; ++i)
+      if (seq.steps[i].enabled && seq.steps[i].source == 3)
+        return true;
+    return false;
+  }
+};
+
 // Read one complete station at a time. Never feed HTTP headers to the JSON decoder.
 // Reader must stop at EOF, a byte limit or a deadline.
 template <class Reader> struct WeatherReader {

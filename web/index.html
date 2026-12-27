@@ -1391,6 +1391,7 @@
           <details><summary>Координаты центра поиска</summary><div class="fields">${num('lat', 'Широта', cfg.lat, -90, 90, 'any')}${num('lon', 'Долгота', cfg.lon, -180, 180, 'any')}</div></details><div id="pick"></div><div class="fields" id="pins"></div></section>
           <section><div class="top"><h2>Последний ответ</h2><a id="raw" target="_blank" rel="noopener" href="/api/narodmon/response">Открыть HTTP-ответ ↗</a></div>
           <div id="details"></div>
+          <p class="hint">Если в профиле включено давление, но его нет у станций на карте, часы выделят один из плановых опросов на поиск барометра. Карта и выбор температуры при этом сохраняются. Давление действительно один час с момента измерения.</p>
           <p class="hint">Сохранены код, основные заголовки и первые 16 КиБ тела ответа. Просмотр не запрашивает данные повторно.</p></section>`
         );
       }
@@ -1942,6 +1943,13 @@
           s.ip;
         $('network').className = s.network === 'online' ? '' : 'warn';
         $('saveState').textContent = s.saveError ? 'Ошибка записи' : s.dirty ? 'Сохраняем…' : '';
+        const pressure = s.values[2];
+        const pressureLabel =
+          pressure.pressureSource === 'lookup'
+            ? 'Отдельный барометр'
+            : pressure.pressureSource === 'previous'
+              ? 'Прошлый замер'
+              : 'Narodmon';
         const health = !cfg.weather
           ? 'Выключен'
           : !s.epoch
@@ -1952,12 +1960,29 @@
                 ? 'HTTP / сеть ' + s.http
                 : s.api
                   ? 'Ошибка API ' + s.api
-                  : 'Получено станций: ' + s.stations;
+                  : s.pressureLookup
+                    ? 'Поиск барометра завершён'
+                    : 'Получено станций: ' + s.stations;
         const mq = !cfg.mqtt ? 'Выключен' : s.broker ? 'Подключён' : 'Нет соединения · ' + s.reason;
         const nm = [
           ['Narodmon', health],
-          ['Последний успех', age(s.goodAge)],
-          ['Последний запрос', age(s.pollAge)],
+          ['Последний запрос к API', s.pressureLookup ? 'Поиск барометра' : 'Основные станции'],
+          ['Обновление карты', age(s.goodAge)],
+          [
+            'Давление',
+            pressure.v != null
+              ? fmt(2, pressure.v) +
+                ' мм рт. ст. · ' +
+                pressureLabel +
+                ' № ' +
+                pressure.station +
+                ' · ' +
+                age(pressure.age)
+              : s.pressureNext
+                ? 'Ищем барометр при следующем опросе'
+                : 'Нет свежих данных',
+          ],
+          ['После запроса', age(s.pollAge)],
           ['Время запроса', s.duration + ' мс'],
           ['До заголовков / чтение', (s.headerMs ?? 0) + ' / ' + (s.bodyMs ?? 0) + ' мс'],
           ['Данные JSON', s.bytes + ' Б'],
@@ -2016,7 +2041,7 @@
                   (v.v == null
                     ? 'Нет данных'
                     : (v.station
-                        ? 'Narodmon · № ' + v.station
+                        ? (i === 2 ? pressureLabel : 'Narodmon') + ' · № ' + v.station
                         : i < 3
                           ? rules[v.temperatureMode] || 'Narodmon'
                           : i === 3
@@ -2048,7 +2073,9 @@
             s.pollIn == null
               ? ''
               : s.pollIn
-                ? ' · Следующий запрос через ' + s.pollIn + ' с'
+                ? (s.pressureNext ? ' · Поиск барометра через ' : ' · Следующий запрос через ') +
+                  s.pollIn +
+                  ' с'
                 : ' · Ожидаем ответ';
           $('stationSummary').textContent = !cfg.weather
             ? 'Опрос выключен'

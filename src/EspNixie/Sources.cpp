@@ -11,6 +11,8 @@
 
 Reading readings[channels];
 Weather weather;
+PressureCache pressure;
+bool pressureLookup;
 int selected[3] = {-1, -1, -1};
 uint32_t headerMs, bodyMs;
 uint32_t lastPoll, pollDuration, pollGap, pollLate, lastGood, pollBytes, invalidMessages, badSubscriptions;
@@ -145,10 +147,17 @@ void sourcesBegin() {
 
 ResponsePreview preview;
 char responseHeaders[256];
-void clearResponse() {
+static void clearResponse() {
   preview.reset();
   responseHeaders[0] = 0;
   httpCode = apiCode = pollBytes = pollDuration = headerMs = bodyMs = 0;
+}
+
+void clearWeather() {
+  weather.count = weather.sampleCount = 0;
+  gotWeather = pressureLookup = false;
+  pressure = {};
+  clearResponse();
 }
 
 struct NetworkReader {
@@ -216,7 +225,8 @@ static void pollWeather() {
     request["radius"] = config.radius;
     request["limit"] = config.limit;
     request["pub"] = 1;
-    weatherTypes(request["types"].to<JsonArray>(), config.requiredSensor);
+    weatherTypes(request["types"].to<JsonArray>(),
+                 pressureLookup ? uint8_t(RequirePressure) : config.requiredSensor);
     String body;
     serializeJson(request, body);
     httpCode = http.POST(body);
@@ -252,9 +262,12 @@ static void pollWeather() {
       if (incomplete)
         apiCode = -5;
       else {
-        weather = *candidate;
-        lastGood = millis();
-        gotWeather = true;
+        pressure.remember(*candidate, config, millis(), pressureLookup);
+        if (!pressureLookup) {
+          weather = *candidate;
+          lastGood = millis();
+          gotWeather = true;
+        }
       }
     }
   }
@@ -267,6 +280,9 @@ void selectWeather(uint32_t now) {
     if (selected[i] == -1)
       readings[i].valid = false;
   }
+  pressure.reading.expire(now, weatherTtl[2]);
+  if (selected[2] < 0 && pressure.usable(config, now))
+    readings[2] = pressure.reading;
 }
 
 uint32_t pollWaitMs(uint32_t now) {
@@ -309,6 +325,7 @@ void sourcesTick(bool online, bool allowPoll) {
     lastPoll = millis();
     uint32_t late = tubes::lateCount();
     tubes::resetPeak();
+    pressureLookup = pressure.shouldSearch(weather, config, now, pressureLookup);
     pollWeather();
     rateLimited = httpCode == 429 || apiCode == 429;
     pollDuration = millis() - lastPoll;

@@ -422,6 +422,8 @@ void status() {
   if (gotWeather)
     d["goodAge"] = (now - lastGood) / 1000;
   d["stations"] = weather.count;
+  d["pressureLookup"] = pressureLookup;
+  d["pressureNext"] = pressure.shouldSearch(weather, config, now, pressureLookup);
   d["weatherAt"] = gotWeather ? lastGood : 0;
   if (config.weather && net == Online && validTime(time(nullptr)))
     d["pollIn"] = (pollWaitMs(now) + 999) / 1000;
@@ -434,6 +436,10 @@ void status() {
     }
     if (i < 3 && selected[i] >= 0)
       o["station"] = weather.list[selected[i]].id;
+    if (i == 2 && selected[i] < 0 && readings[i].valid) {
+      o["station"] = pressure.station;
+      o["pressureSource"] = pressure.separate ? "lookup" : "previous";
+    }
     if (i == 0 && selected[i] == Weather::aggregate)
       o["temperatureMode"] = config.temperatureMode;
   }
@@ -514,13 +520,12 @@ void save() {
     restartPending = true;
     saveAt = millis();
   } else {
+    if (config.pin[2] != next->pin[2])
+      pressure = {};
     config = *next;
     setTZ(zoneRule());
-    if (weatherQueryChanged || !config.weather) {
-      weather.count = weather.sampleCount = 0;
-      gotWeather = false;
-      clearResponse();
-    }
+    if (weatherQueryChanged || !config.weather)
+      clearWeather();
     selectWeather(millis());
     command(Automatic, 0);
   }

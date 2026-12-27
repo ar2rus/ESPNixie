@@ -265,6 +265,49 @@ int main() {
   multi.samples[3].lag = 1799;
   assert(multi.pick(0, s, 1010, &chosen) == Weather::aggregate && chosen.value == -7.f);
   s.temperatureMode = SecondMinimum;
+  // A full list of thermometers can have no barometer. A separate response
+  // must not replace the primary temperatures or rejuvenate old pressure.
+  Settings autoWeather;
+  autoWeather.weather = true;
+  Weather thermometers = w;
+  for (int i = 0; i < thermometers.count; i++)
+    thermometers.list[i].values[2].valid = false;
+  PressureCache cache;
+  assert(!cache.shouldSearch(w, autoWeather, 10, false));
+  assert(cache.shouldSearch(thermometers, autoWeather, 10, false));
+  assert(!cache.shouldSearch(thermometers, autoWeather, 10, true));
+  assert(!cache.shouldSearch(Weather{}, autoWeather, 10, false));
+  autoWeather.active = 1;
+  assert(!cache.shouldSearch(thermometers, autoWeather, 10, false));
+  autoWeather.active = 0;
+  autoWeather.sequences[0].steps[3].enabled = false;
+  assert(!cache.shouldSearch(thermometers, autoWeather, 10, false));
+  autoWeather.sequences[0].steps[3].enabled = true;
+  autoWeather.requiredSensor = RequirePressure;
+  assert(!cache.shouldSearch(thermometers, autoWeather, 10, false));
+  autoWeather.requiredSensor = RequireTemperature;
+  cache.remember(w, autoWeather, 10, false);
+  cache.remember(thermometers, autoWeather, 5000, false);
+  assert(cache.usable(autoWeather, 5010) && !cache.separate && cache.reading.age(5010) == 15);
+  assert(!cache.shouldSearch(thermometers, autoWeather, 889010, false));
+  assert(cache.shouldSearch(thermometers, autoWeather, 890010, false));
+  Weather barometers;
+  assert(!readBody(
+      barometers,
+      R"({"devices":[{"id":42,"distance":2,"sensors":[{"type":3,"time":1798266602,"value":771.45,"unit":"mmHg"}]}]})"));
+  cache.remember(barometers, autoWeather, 10, true);
+  assert(cache.station == 42 && cache.separate && abs(cache.reading.value - 771.45f) < 0.01f);
+  assert(thermometers.pick(0, autoWeather, 10, &chosen) == 2 && chosen.value == -1);
+  cache.remember(thermometers, autoWeather, 150010, false);
+  assert(cache.usable(autoWeather, 150010) && cache.reading.age(150010) == 563);
+  autoWeather.pin[2] = 8;
+  assert(!cache.usable(autoWeather, 150010));
+  cache.remember(barometers, autoWeather, 150010, true);
+  assert(!cache.usable(autoWeather, 150010));
+  autoWeather.pin[2] = 42;
+  assert(cache.usable(autoWeather, 3187009) && !cache.usable(autoWeather, 3187010));
+  autoWeather.weather = false;
+  assert(!cache.usable(autoWeather, 10));
   Weather full;
   assert(!readBody(full, group + "]}") && full.count == 20);
   Weather overflow;
