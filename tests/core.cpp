@@ -180,7 +180,7 @@ void testUgms() {
   for (const char *v : {"", "2026-02-29T17:00:00Z", "2026-12-27T24:00:00Z", "2026-12-27T17:00:00"})
     assert(!utcStamp(v));
   const uint32_t base = 1798390800;
-  string json = R"({"data":{"station":{"54":{"number":28900,"data_last":{
+  string json = R"({"data":{"station":{"54":{"id":54,"number":28900,"data_last":{
       "88":{"point_at":"2026-12-27T17:10:00Z","value":265.25,"created_at":"2026-12-27T17:18:00Z"},
       "87":{"point_at":"2026-12-27T17:10:00Z","value":83},
       "84":{"point_at":"2026-12-27T17:10:00Z","value":101330},
@@ -190,47 +190,75 @@ void testUgms() {
     }}}},"status":{"timezone":4}})";
   Buffer input{json};
   Snapshot current;
-  assert(current.parse(input, 0, base + 900) == 0 && input.pos == json.size());
+  assert(current.parse(input, 54, base + 900) == 0 && input.pos == json.size());
   Buffer incomplete{json.substr(0, json.size() - 3)}, other{json}, stale{json};
-  assert(current.parse(incomplete, 0, base + 900) == -1);
-  assert(current.parse(other, 1, base + 900) == -2);
-  assert(current.parse(stale, 0, base + 600 + ttl) == -3);
+  assert(current.parse(incomplete, 54, base + 900) == -1);
+  assert(current.parse(other, 45, base + 900) == -2);
+  assert(current.parse(stale, 54, base + 600 + ttl) == -3);
   assert(current.data[0].stamp == base + 600 && current.data[2].raw == 101330);
   Stations all;
   Settings settings;
   assert(all.pending(settings, 10000) < 0);
-  settings.ugmsMode = 1;
+  settings.order.migrate(1, true);
+  all.configure(settings);
   assert(all.pending(settings, 10000) == 0);
   auto &ogms = all.sites[0];
   ogms.polled = true;
   ogms.started = 10000;
   assert(all.pending(settings, 10001) == 1);
-  settings.ugmsMode = 2;
+  settings.order.migrate(2, true);
+  all.configure(settings);
+  assert(all.index(45) == -1);
   assert(all.pending(settings, 609999) == -1 && all.pending(settings, 610000) == 0);
-  ogms.merge(current, 0, 105, 10000, base + 900);
+  ogms.merge(current, 105, 10000, base + 900);
   assert(ogms.readings[0].value == -7.9f && ogms.readings[1].value == 83);
   assert(ogms.readings[2].value == 763.1f);
-  ogms.pressureAt(0, 110);
+  ogms.pressureAt(110);
   assert(ogms.readings[2].value == 762.6f);
   Snapshot older;
   older.data[0] = {base, 273.15f};
-  ogms.merge(older, 0, 105, 11000, base + 901);
-  ogms.merge(current, 0, 105, 12000, base + 902);
+  ogms.merge(older, 105, 11000, base + 901);
+  ogms.merge(current, 105, 12000, base + 902);
   assert(ogms.readings[0].value == -7.9f && ogms.readings[0].received == 10000);
   assert(ogms.readings[0].age(12000) == 302);
-  Buffer port{R"({"data":{"station":{"45":{"number":28911,"data_last":{
+  Buffer port{R"({"data":{"station":{"45":{"id":45,"number":28911,"data_last":{
     "18":{"point_at":"2026-12-27T17:20:00Z","value":265.45},
     "87":{"point_at":"2026-12-27T17:20:00Z","value":101},
     "28":{"point_at":"2026-12-27T17:20:00Z","value":102660},
     "84":{"point_at":"2026-12-27T18:20:00Z","value":101440}
   }}}}})"};
   Snapshot river;
-  assert(!river.parse(port, 1, base + 1200));
-  all.sites[1].merge(river, 1, 105, 310000, base + 1200);
+  assert(!river.parse(port, 45, base + 1200));
+  settings.order.migrate(1, true);
+  settings.ugmsHeight = 105;
+  all.configure(settings);
+  all.sites[1].merge(river, 105, 310000, base + 1200);
   assert(all.sites[1].readings[2].value == 763.3f);
-  assert(all.pick(0, 1, 310000) == 1 && all.pick(1, 1, 310000) == 0);
-  assert(all.pick(0, 2, 310000) == 0 && all.pick(1, 3, 310000) == -1);
-  assert(all.pick(2, 0, 310000) == -1 && all.pick(0, 1, 5710000) == -1);
+  auto pick = [&](int metric, uint32_t now) {
+    return settings.order.first(
+        [&](int id) { return id < 0 || all.sites[all.index(id)].readings[metric].fresh(now, ttl); });
+  };
+  assert(pick(0, 310000) == 54); // Port is newer but ranks lower.
+  std::swap(settings.order.ids[0], settings.order.ids[1]);
+  all.configure(settings);
+  assert(pick(0, 310000) == 45 && pick(1, 310000) == 54);
+  assert(pick(2, 5710000) == WeatherOrder::narodmon);
+  std::swap(settings.order.ids[2], settings.order.ids[0]);
+  assert(pick(0, 310000) == WeatherOrder::narodmon);
+  assert(all.pending(settings, 610000, true) < 0 && all.pending(settings, 610000, false) >= 0);
+  Buffer otherSite{R"({"data":{"station":{"46":{"id":46,"number":28910,"data_last":{
+    "18":{"point_at":"2026-12-27T17:00:00Z","value":262.35},
+    "28":{"point_at":"2026-12-27T17:00:00Z","value":101490},
+    "30":{"point_at":"2026-12-27T17:00:00Z","value":103220}
+  }}}}})"};
+  Snapshot extra;
+  assert(!extra.parse(otherSite, 46, base + 200));
+  Site site;
+  site.id = 46;
+  site.merge(extra, 0, 1000, base + 200);
+  assert(site.readings[2].value == 774.2f);
+  site.expire(701000, base + 900, 900);
+  assert(!site.readings[2].valid);
   ogms.expire(310000, base + 590);
   assert(!ogms.saved.data[0].stamp && !ogms.readings[0].valid);
 }
@@ -437,6 +465,28 @@ int main() {
   assert(settingsJson(d, s, true));
   assert(d["requiredSensor"] == 1);
   assert(d["ugmsMode"] == 0 && d["ugmsPoll"] == 10);
+  assert(d["weatherOrder"].size() == 0);
+  auto list = d["weatherOrder"].as<JsonArray>();
+  list.add(54);
+  list.add("narodmon");
+  list.add("mqtt");
+  list.add(45);
+  d["ugmsTtl"] = 120;
+  assert(settingsJson(d, s, false) && s.order.ids[0] == 54 && s.order.ids[1] == WeatherOrder::narodmon &&
+         s.order.minutes == 120);
+  list.add(54);
+  assert(!settingsJson(d, s, false));
+  list.remove(4);
+  list.add(300);
+  list.add(301);
+  assert(settingsJson(d, s, false));
+  list[1] = 302;
+  assert(!settingsJson(d, s, false));
+  list[1] = 0;
+  assert(!settingsJson(d, s, false));
+  d.remove("weatherOrder");
+  d.remove("weatherChannels");
+  d.remove("ugmsTtl");
   d["ugmsMode"] = 4;
   assert(!settingsJson(d, s, false));
   d["ugmsMode"] = 1;
@@ -494,10 +544,14 @@ int main() {
     return sum;
   };
   s.checksum = digest(reinterpret_cast<const uint8_t *>(&s), offsetof(Settings, checksum));
+  s.order.ids[0] = 45;
+  s.order.ids[1] = 54;
+  s.orderChecksum = digest(reinterpret_cast<const uint8_t *>(&s), offsetof(Settings, orderChecksum));
   uint8_t stored[sizeof(Settings)];
   memcpy(stored, &s, sizeof s);
   Settings boot;
   assert(restoreSettings(boot, stored, sizeof stored, digest));
+  assert(boot.order.ids[0] == 45 && boot.order.ids[1] == 54);
   assert(boot.zone == 14 && boot.pin[0] == 42 && boot.active == 1 && boot.modes[1].light &&
          boot.modes[1].brightness == 255 && boot.modes[1].minus == 0x44ccff &&
          boot.modes[1].color == 0x120078 && boot.controlEnabled);
@@ -505,6 +559,12 @@ int main() {
          boot.sequences[1].steps[0].source == 8);
   assert(boot.requiredSensor == RequireHumidity);
   assert(boot.ugmsMode == 1 && boot.ugmsPoll == 15 && boot.ugmsHeight == 105);
+  assert(restoreSettings(boot, stored, 1712, digest));
+  assert(boot.order.ids[0] == 54 && boot.order.ids[1] == 45);
+  stored[1712] ^= 1;
+  assert(restoreSettings(boot, stored, sizeof stored, digest));
+  assert(boot.order.ids[0] == 54 && !strcmp(boot.key, s.key));
+  stored[1712] ^= 1;
   Settings oldV4 = s;
   oldV4.ugmsMode = oldV4.ugmsHeight = oldV4.ugmsPoll = 0;
   auto bytesV4 = reinterpret_cast<const uint8_t *>(&oldV4);

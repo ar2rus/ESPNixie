@@ -108,6 +108,7 @@ bool loadSector(EEPROMClass &storage) {
 }
 bool persist(Settings &s) {
   s.checksum = checksum(s);
+  s.orderChecksum = crc32(&s, offsetof(Settings, orderChecksum));
   EEPROM.begin(sizeof s);
   EEPROM.put(0, s);
   return EEPROM.end();
@@ -435,8 +436,12 @@ void status() {
       o["v"] = readings[i].value;
       o["age"] = readings[i].age(now);
     }
-    if (i < 3 && ugmsSelected[i] >= 0) {
-      o["ugms"] = ugms::ids[ugmsSelected[i]];
+    if (i < 3 && weatherSource[i] > 0) {
+      o["ugms"] = weatherSource[i];
+      continue;
+    }
+    if (i < 3 && weatherSource[i] == WeatherOrder::mqtt) {
+      o["mqtt"] = config.order.channels[i];
       continue;
     }
     if (i < 3 && selected[i] >= 0)
@@ -527,13 +532,8 @@ void save() {
   } else {
     if (config.pin[2] != next->pin[2])
       pressure = {};
-    for (int i = 0; i < 2; i++) {
-      if (!ugms::enabled(i, next->ugmsMode))
-        samara.sites[i] = {};
-      else if (config.ugmsHeight != next->ugmsHeight)
-        samara.sites[i].pressureAt(i, next->ugmsHeight);
-    }
     config = *next;
+    stationsUgms.configure(config);
     setTZ(zoneRule());
     if (weatherQueryChanged || !config.weather)
       clearWeather();

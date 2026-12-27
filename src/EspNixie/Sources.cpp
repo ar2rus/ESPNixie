@@ -11,8 +11,8 @@
 
 Reading readings[channels];
 Weather weather;
-ugms::Stations samara;
-int ugmsSelected[3] = {-1, -1, -1};
+ugms::Stations stationsUgms;
+int weatherSource[3]{};
 PressureCache pressure;
 bool pressureLookup;
 int selected[3] = {-1, -1, -1};
@@ -91,6 +91,7 @@ static void message(char *topic, char *data, AsyncMqttClientMessageProperties pr
 }
 
 void sourcesBegin() {
+  stationsUgms.configure(config);
   MD5Builder id;
   id.begin();
   id.add(WiFi.macAddress());
@@ -281,7 +282,7 @@ static void pollWeather() {
 }
 
 static void pollUgms(int i) {
-  auto &site = samara.sites[i];
+  auto &site = stationsUgms.sites[i];
   site.polled = true;
   site.started = millis();
   site.bytes = site.http = site.error = 0;
@@ -295,8 +296,9 @@ static void pollUgms(int i) {
   http.useHTTP10(true);
   http.setTimeout(4500);
   http.setUserAgent(F("ESPNixie"));
-  String path = F("/api/v1/data/data?data_last=True&station_response_key=id&meas_response_key=id&timezone=4&station_id=");
-  path += String(ugms::ids[i]);
+  String path = F(
+      "/api/v1/data/data?data_last=True&station_response_key=id&meas_response_key=id&timezone=4&station_id=");
+  path += String(site.id);
   if (!http.begin(client, "measdata.pogoda-sv.ru", 443, path, true)) {
     site.error = -4;
     return;
@@ -308,16 +310,16 @@ static void pollUgms(int i) {
     if (source.length > 65536)
       site.error = -5;
     else {
-      site.error = snapshot.parse(source, i, time(nullptr));
+      site.error = snapshot.parse(source, site.id, time(nullptr), config.order.minutes * 60U);
       int c;
       while ((c = source.read()) >= 0)
         if (c != ' ' && c != '\r' && c != '\n' && c != '\t')
           site.error = -1;
-      if (source.timedOut || (source.length >= 0 ? uint32_t(source.length) != site.bytes
-                                                 : site.bytes >= 65536))
+      if (source.timedOut ||
+          (source.length >= 0 ? uint32_t(source.length) != site.bytes : site.bytes >= 65536))
         site.error = -5;
       if (!site.error)
-        site.merge(snapshot, i, config.ugmsHeight, millis(), time(nullptr));
+        site.merge(snapshot, config.ugmsHeight, millis(), time(nullptr), config.order.minutes * 60U);
     }
   }
   http.end();
@@ -325,12 +327,15 @@ static void pollUgms(int i) {
 
 void ugmsStatus(JsonDocument &d, uint32_t now) {
   auto list = d["ugms"].to<JsonArray>();
-  for (int i = 0; i < 2; ++i) {
-    if (!ugms::enabled(i, config.ugmsMode))
+  for (int id : config.order.ids) {
+    if (id <= 0)
       continue;
-    const auto &site = samara.sites[i];
+    int i = stationsUgms.index(id);
+    if (i < 0)
+      continue;
+    const auto &site = stationsUgms.sites[i];
     auto o = list.add<JsonObject>();
-    o["id"] = ugms::ids[i];
+    o["id"] = site.id;
     if (site.polled) {
       o["pollAge"] = (now - site.started) / 1000;
       o["http"] = site.http;
@@ -346,33 +351,50 @@ void ugmsStatus(JsonDocument &d, uint32_t now) {
       if (site.readings[t].valid) {
         v["v"] = site.readings[t].value;
         v["at"] = site.saved.data[t].stamp;
-        if (t == 2)
+        if (t == 2) {
           v["pa"] = site.saved.data[t].raw;
+          if (!ugms::reference(id) && !site.saved.sea)
+            v["raw"] = true;
+        }
       }
     }
   }
 }
 
 void selectWeather(uint32_t now) {
-  for (int i = 0; i < 3; i++) {
-    selected[i] = config.weather ? weather.pick(i, config, now, &readings[i]) : -1;
-    if (selected[i] == -1)
-      readings[i].valid = false;
-  }
   pressure.reading.expire(now, weatherTtl[2]);
-  if (selected[2] < 0 && pressure.usable(config, now))
-    readings[2] = pressure.reading;
-  if (config.ugmsMode) {
-    uint32_t epoch = time(nullptr);
-    for (auto &site : samara.sites)
-      site.expire(now, epoch);
-  }
+  const uint32_t epoch = time(nullptr);
+  for (auto &site : stationsUgms.sites)
+    if (site.id)
+      site.expire(now, epoch, config.order.minutes * 60U);
   for (int t = 0; t < 3; ++t) {
-    const int i = ugmsSelected[t] = samara.pick(t, config.ugmsMode, now);
-    if (i >= 0) {
-      readings[t] = samara.sites[i].readings[t];
-      selected[t] = -1;
-    }
+    selected[t] = -1;
+    readings[t].valid = false;
+    weatherSource[t] = config.order.first([&](int source) {
+      if (source == WeatherOrder::narodmon) {
+        selected[t] = weather.pick(t, config, now, &readings[t]);
+        if (selected[t] != -1)
+          return true;
+        if (t != 2 || !pressure.usable(config, now))
+          return false;
+        readings[t] = pressure.reading;
+      } else if (source == WeatherOrder::mqtt) {
+        int n = config.order.channels[t] - 1;
+        if (!config.mqtt || n < 0 || !readings[4 + n].fresh(now, config.feeds[n].ttl))
+          return false;
+        auto r = readings[4 + n];
+        if ((t == 0 && fabsf(r.value) > 100) || (t == 1 && (r.value < 0 || r.value > 100)) ||
+            (t == 2 && (r.value < 300 || r.value > 850)))
+          return false;
+        readings[t] = r;
+      } else {
+        int i = stationsUgms.index(source);
+        if (i < 0 || !stationsUgms.sites[i].readings[t].valid)
+          return false;
+        readings[t] = stationsUgms.sites[i].readings[t];
+      }
+      return true;
+    });
   }
 }
 
@@ -417,9 +439,10 @@ void sourcesTick(bool online, bool allowPoll) {
   if (coolingDown && due(now, finished, 7000))
     coolingDown = false;
   const bool canPoll = online && allowPoll && !coolingDown && validTime(time(nullptr));
-  const int station = canPoll && now >= 10000 ? samara.pending(config, now) : -1;
+  const bool narodmonDue = canPoll && config.weather && !pollWaitMs(now);
+  const int station = canPoll && now >= 10000 ? stationsUgms.pending(config, now, narodmonDue) : -1;
   if (station >= 0) {
-    auto &site = samara.sites[station];
+    auto &site = stationsUgms.sites[station];
     uint32_t late = tubes::lateCount();
     tubes::resetPeak();
     pollUgms(station);
@@ -429,7 +452,7 @@ void sourcesTick(bool online, bool allowPoll) {
     tubes::resetPeak();
     finished = millis();
     coolingDown = true;
-  } else if (canPoll && config.weather && !pollWaitMs(now)) {
+  } else if (narodmonDue) {
     polled = true;
     lastPoll = millis();
     uint32_t late = tubes::lateCount();

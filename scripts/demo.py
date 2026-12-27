@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Build a standalone dashboard with synthetic readings. Only the optional map uses the network."""
+"""Build a standalone dashboard with synthetic readings. The optional map and catalog refresh use the network."""
 import json
 from pathlib import Path
 base = Path(__file__).resolve().parents[1]
 html=(base/'web/index.html').read_text()
 cfg=dict(alarmHour=7,alarmMinute=0,alarmEnabled=False,adminEnabled=False,ssid="Home", dhcp=True, admin="",ota="",ip="",mask="255.255.255.0",
          gateway="",dns="",ntp="pool.ntp.org",utc=240,zone=4,weather=True,key="",lat=53.20,lon=50.15,
-         radius=10,limit=20,poll=150,ugmsMode=1,ugmsHeight=100,ugmsPoll=10,requiredSensor=1,temperatureMode=1,pin=[0,0,0],mqtt=True,controlEnabled=True,remoteReboot=False,base='home/espnixie-demo',host="broker.local",
+         radius=10,limit=20,poll=150,ugmsMode=2,ugmsHeight=100,ugmsPoll=10,ugmsTtl=90,
+         weatherOrder=[54,"narodmon"],weatherChannels=[0,0,0],requiredSensor=1,temperatureMode=1,pin=[0,0,0],mqtt=True,controlEnabled=True,remoteReboot=False,base='home/espnixie-demo',host="broker.local",
          user="",password="",port=1883,active=0,hasAdmin=True,hasPass=True,hasKey=True,
          hasPassword=False,hasOta=False)
 cfg['pass']=''
@@ -48,7 +49,7 @@ const allStations=demo.stations;
 let rawDemo;
 function filterStations(){
  const {requiredSensor,limit}=demo.settings;
- demo.stations=allStations.filter(t=>!requiredSensor||t.values[requiredSensor-1].v!=null).slice(0,limit);
+ demo.stations=!demo.settings.weather?[]:allStations.filter(t=>!requiredSensor||t.values[requiredSensor-1].v!=null).slice(0,limit);
  demo.status.stations=demo.stations.length;
  demo.status.weatherAt=(demo.status.weatherAt||0)+1;
  const devices=demo.stations.map(t=>({id:t.id,name:t.name,lat:t.lat,lng:t.lon,distance:t.km,
@@ -89,7 +90,9 @@ function display(){
  if(screen===11){let ms=live.paused?held:dt;digits=hms(ms).slice(2)+Math.floor(ms/100)%10+' ';dots=10;}
  return {...live,screen,digits,dots,negative,signal:screen===10,alarmEnabled:c.alarmEnabled,alarmHour:c.alarmHour,alarmMinute:c.alarmMinute}
 }
+const remoteFetch=window.fetch.bind(window);
 window.fetch=async (url,options)=>{
+ if(url.startsWith('https://'))return remoteFetch(url, options);
  const key=url.split('/').pop();
  if(key==='signal'){
    if(options?.body){
@@ -126,6 +129,13 @@ window.fetch=async (url,options)=>{
    began=Date.now();initialEpoch=t;
   } else if(key==='settings'){
    demo.settings=payload;
+   if(!payload.weatherOrder) {
+    payload.weatherOrder=payload.ugmsMode===1?[54,45]:payload.ugmsMode===2?[54]:payload.ugmsMode===3?[45]:[];
+    if(payload.weather)payload.weatherOrder.push('narodmon');
+    payload.weatherChannels=[0,0,0];
+    payload.ugmsTtl=90;
+   }
+   payload.weather=payload.weatherOrder.includes('narodmon');
    filterStations();
    for (const secret of ['admin','key','password','pass','ota']) demo.settings[secret]='';
   } else if(key==='light'){
@@ -156,16 +166,28 @@ window.fetch=async (url,options)=>{
    s.values[i]=v?{...v.values[i],station:v.id}:{};
   }
   s.ugms=[];
-  if(s.epoch && c.ugmsMode){
-   for(const [id,mode,height,pa,temp,humidity,age] of [[54,2,136,101330,-7.9,83,840],[45,3,37,102660,-7.7,null,2040]]){
-    if(c.ugmsMode!==1&&c.ugmsMode!==mode)continue;
+  const primary=s.values.slice(0,3);
+  const selected=[{},{},{}];
+  for(const id of c.weatherOrder){
+   let candidate;
+   if(id==='narodmon')candidate=primary;
+   else if(id==='mqtt')candidate=c.weatherChannels.map((n,i)=>{
+     const v=s.values[n+3];
+     if(!c.mqtt||!n||!c.feeds[n-1].topic||v.v==null||v.age>=c.feeds[n-1].ttl)return {};
+     if(i===2 ? v.v<300||v.v>850 : v.v>100||v.v<(i?0:-100))return {};
+     return {...v,mqtt:n};
+   });
+   else if(s.epoch){
+    const [height,pa,temp,humidity,age]=id===45?[37,102660,-7.7,null,2040]:[136,101330,-7.9,83,840];
     const at=s.epoch-age;
     const p=Math.round(pa*0.075006168*Math.exp(-9.80665*(c.ugmsHeight-height)/(287.05*(temp+273.15))))/10;
-    const values=[{v:temp,at},humidity==null?{}:{v:humidity,at},{v:p,at,pa}];
+    const values=age>=c.ugmsTtl*60?[{},{},{}]:[{v:temp,at},humidity==null?{}:{v:humidity,at},{v:p,at,pa}];
     s.ugms.push({id,values,http:200,error:0,duration:630,bytes:id===54?39707:12496,peak:2512,late:0,pollAge:56});
-    values.forEach((v,i)=>{if(v.v!=null&&!s.values[i].ugms)s.values[i]={ugms:id,v:v.v,age}});
+    candidate=values.map(v=>({ugms:id,v:v.v,age}));
    }
+   if(candidate)candidate.forEach((v,i)=>{if(v.v!=null&&selected[i].v==null)selected[i]=v});
   }
+  selected.forEach((v,i)=>s.values[i]=v);
  }
  return Response.json(demo[key])
 }

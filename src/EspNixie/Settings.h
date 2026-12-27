@@ -54,6 +54,39 @@ enum TemperatureMode : uint8_t { Nearest, SecondMinimum, Mean, TrimmedMean };
 enum StationFilter : uint8_t { AnyWeatherSensor, RequireTemperature, RequireHumidity, RequirePressure };
 constexpr uint32_t firstVersion = 0x45534e01, sequenceVersion = 0x45534e02, alarmVersion = 0x45534e03,
                    currentVersion = 0x45534e04;
+// One ordered list for all three metrics. Positive IDs refer to the public
+// station catalog. A zero terminates a short list. No implicit fallback.
+struct WeatherOrder {
+  static constexpr int16_t narodmon = -1, mqtt = -2;
+  static constexpr int maxSites = 4, capacity = maxSites + 2;
+  int16_t ids[capacity]{};
+  uint8_t channels[3]{}, minutes = 90;
+  bool has(int id) const {
+    for (int item : ids)
+      if (item == id)
+        return true;
+    return false;
+  }
+  void migrate(uint8_t mode, bool weather) {
+    *this = {};
+    int n = 0;
+    if (mode == 1 || mode == 2)
+      ids[n++] = 54;
+    if (mode == 1 || mode == 3)
+      ids[n++] = 45;
+    if (weather)
+      ids[n] = narodmon;
+  }
+  template <class Available> int first(Available available) const {
+    for (int id : ids) {
+      if (!id)
+        break;
+      if (available(id))
+        return id;
+    }
+    return 0;
+  }
+};
 struct Settings {
   uint32_t version = currentVersion;
   char ssid[33]{}, pass[64]{}, admin[49]{}, ota[49]{};
@@ -86,6 +119,10 @@ struct Settings {
   // Reserved (zeroed) in the first v4 firmware. Keep the v4 CRC and OTA rollback compatible.
   uint8_t ugmsMode = 0, ugmsHeight = 0, ugmsPoll = 10;
   uint32_t checksum = 0;
+  // A v4 reader still sees its original record with a valid CRC. Verify
+  // the extension separately, so a failed extension never loses Wi-Fi or OTA.
+  WeatherOrder order;
+  uint32_t orderChecksum = 0;
   void importDurations() {
     for (int i = 0; i < profiles; i++)
       sequences[i].fromLegacy(modes[i]);
@@ -103,6 +140,7 @@ struct Settings {
 };
 static_assert(offsetof(Settings, requiredSensor) == 1704, "v3 EEPROM layout changed");
 static_assert(offsetof(Settings, checksum) == 1708, "v4 EEPROM layout changed");
+static_assert(offsetof(Settings, order) == 1712, "v4 sector prefix");
 static_assert(sizeof(Settings) <= 4096, "EEPROM sector overflow");
 static_assert(std::is_trivially_copyable<Settings>::value, "Settings must have a stable byte representation");
 
@@ -140,6 +178,16 @@ template <class Digest> bool restoreSettings(Settings &out, const uint8_t *src, 
     out.ugmsPoll = 10;
   }
   out.checksum = version != currentVersion ? 0 : checksum;
+  out.order.migrate(out.ugmsMode, out.weather);
+  out.orderChecksum = 0;
+  if (version == currentVersion && size >= sizeof(Settings)) {
+    uint32_t stored;
+    memcpy(&stored, src + offsetof(Settings, orderChecksum), sizeof stored);
+    if (digest(src, offsetof(Settings, orderChecksum)) == stored) {
+      memcpy(&out.order, src + offsetof(Settings, order), sizeof out.order);
+      out.orderChecksum = stored;
+    }
+  }
   return true;
 }
 
@@ -261,6 +309,50 @@ inline bool settingsJson(JsonDocument &doc, Settings &s, bool write) {
     NUM(ugmsHeight, 0, 255);
   if (write || root["ugmsPoll"].is<JsonVariant>())
     NUM(ugmsPoll, 5, 30);
+  if (write || root["weatherOrder"].is<JsonVariant>()) {
+    auto list = arr(field(root, "weatherOrder"));
+    auto map = arr(field(root, "weatherChannels"));
+    if (!write) {
+      if (!list || list.size() > WeatherOrder::capacity || !map || map.size() != 3)
+        return false;
+      s.order = {};
+    }
+    f.num(field(root, "ugmsTtl"), s.order.minutes, 15, 240);
+    int sites = 0;
+    for (int i = 0; i < WeatherOrder::capacity; ++i) {
+      auto &id = s.order.ids[i];
+      if (write) {
+        if (!id)
+          break;
+        if (id > 0)
+          list.add(id);
+        else
+          list.add(id == WeatherOrder::narodmon ? "narodmon" : "mqtt");
+      } else {
+        if (size_t(i) >= list.size())
+          break;
+        auto v = list[i];
+        int n = v == "narodmon" ? WeatherOrder::narodmon : v == "mqtt" ? WeatherOrder::mqtt : 0;
+        if (!n) {
+          if (!v.is<int16_t>() || v.as<int>() <= 0 || ++sites > WeatherOrder::maxSites)
+            return false;
+          n = v.as<int>();
+        }
+        if (s.order.has(n))
+          return false;
+        id = n;
+      }
+    }
+    for (int i = 0; i < 3; ++i)
+      f.num(item(map, i), s.order.channels[i], 0, topics);
+    if (!write) {
+      s.weather = s.order.has(WeatherOrder::narodmon);
+      // The old two-station firmware can still read known IDs after a rollback.
+      s.ugmsMode = s.order.has(54) ? (s.order.has(45) ? 1 : 2) : s.order.has(45) ? 3 : 0;
+    }
+  } else {
+    s.order.migrate(s.ugmsMode, s.weather);
+  }
   NUM(mqtt, 0, 1);
   NUM(controlEnabled, 0, 1);
   NUM(remoteReboot, 0, 1);
@@ -288,6 +380,10 @@ inline bool settingsJson(JsonDocument &doc, Settings &s, bool write) {
     if (strpbrk(v.topic, "+#"))
       f.ok = false;
   }
+  if (!write)
+    for (auto &channel : s.order.channels)
+      if (channel && !*s.feeds[channel - 1].topic)
+        channel = 0;
   for (int i = 0; i < profiles; i++) {
     JsonObject o = obj(item(modes, i));
     auto &v = s.modes[i];

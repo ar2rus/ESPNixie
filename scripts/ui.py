@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Pack a self-contained settings page into program flash."""
-import gzip, hashlib
+from compress_image import compress
+import hashlib
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 html = (root / "web/index.html").read_bytes()
-blob = gzip.compress(html, compresslevel=9, mtime=0)
+blob = compress(html)
 tag = hashlib.sha256(blob).hexdigest()[:24]
 header = f'''#pragma once
 static const char uiETag[] = R"("{tag}")";

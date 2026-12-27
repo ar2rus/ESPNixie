@@ -661,6 +661,55 @@
         color: #e3c9b0;
         background: #34291f;
       }
+      .priority,
+      .weatherAdd {
+        display: grid;
+        gap: 12px;
+        align-items: center;
+        grid-template-columns: 24px minmax(0, 1fr) auto;
+        padding: 14px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .priority b {
+        color: var(--accent);
+      }
+      .priority small {
+        display: block;
+        margin-top: 4px;
+        overflow-wrap: anywhere;
+      }
+      .priority .row {
+        display: flex;
+        gap: 6px;
+        flex-wrap: nowrap;
+      }
+      .priority button {
+        padding: 6px;
+        width: 36px;
+        font-size: 18px;
+      }
+      .weatherAdd {
+        grid-template-columns: minmax(0, 1fr) auto;
+        border: 0;
+      }
+      #refreshCatalog {
+        padding: 6px 0;
+        background: none;
+        color: var(--accent);
+        border: 0;
+      }
+      @media (max-width: 500px) {
+        .priority {
+          grid-template-columns: 14px minmax(0, 1fr) auto;
+          gap: 7px;
+        }
+        .priority button {
+          width: 31px;
+        }
+        .priority strong {
+          overflow-wrap: anywhere;
+        }
+      }
       #observations:not(:empty) {
         margin-top: 16px;
       }
@@ -1381,21 +1430,187 @@
       }
       const stationFilters = ['Любой из трёх', 'Температура', 'Влажность', 'Давление'];
       const rules = ['Ближайшая станция', 'Второй минимум', 'Средняя', 'Средняя без экстремумов'];
-      const stationName = (id) => (id === 54 ? 'Самара ОГМС' : 'Речпорт');
+      // Offline snapshot of the public Privolzhskoye UGMS station catalog.
+      // prettier-ignore
+      let catalog = {"Самарская область":{"4":"Новокуйбышевск","22":"Большая Глушица","45":"Речпорт","46":"Богатое","48":"Авангард","49":"Красносамарское","53":"АГЛОС","54":"Самара ОГМС","59":"Серноводск","61":"Челно-Вершины","62":"Безенчук","63":"Чапаевск","64":"Приволжье","65":"Сызрань","74":"Новодевичье","76":"Тольятти","73":"Тольятти Дамба","60":"Клявлино","58":"Кинель-Черкассы"},"Саратовская область":{"18":"Перелюб","23":"Александров Гай","24":"Новоузенск","26":"Озинки","27":"Ершов","28":"Саратов Юго-Восток","30":"Маркс","31":"Сплавнуха","32":"Калининск","33":"Октябрьский Городок","34":"Балашов","35":"Пугачев","37":"Балаково","38":"Хвалынск","39":"Карабулак","40":"Аткарск","41":"Петровск","42":"Росташи","43":"Ртищево","36":"Вольск","29":"Энгельс","25":"Красный Кут"},"Оренбургская область":{"1":"Домбаровский","2":"Озерный, зерносовхоз","3":"Орск","5":"Акбулак","6":"Кувандык","7":"Беляевка","8":"Оренбург","9":"Соль-Илецк","10":"Илек","11":"Айдырля","12":"Энергетик","14":"Троицкое, Тюльган","15":"Новосергиевка","16":"Сорочинск","17":"Первомайский","44":"Шарлык","47":"Бузулук","51":"Боровое лесничество","55":"Троицкое, Ас","56":"Абдулино","57":"Бугуруслан","13":"Татарская Каргала"},"Ульяновская область":{"66":"Канадей","75":"Сенгилей","78":"Инза","81":"Димитровоград","82":"Красная Река","83":"Ульяновск","84":"Сурское"},"Пензенская область":{"67":"Радищево","68":"Кондоль","69":"Колышлей","70":"Пенза ЦГМС","71":"Каменка-Белинская","72":"Белинский","77":"Городище","79":"Пачелма","80":"Земетчино"}};
+      let order = [];
+      const stationName = (id) => Object.values(catalog).find((region) => region[id])?.[id] || 'УГМС № ' + id;
+      const provider = (id) => (id === 'narodmon' ? 'Narodmon' : id === 'mqtt' ? 'MQTT' : stationName(id));
+      const sourceOf = (v) => (v.v == null ? null : v.ugms || (v.mqtt ? 'mqtt' : 'narodmon'));
+      const metrics = ['Температура', 'Влажность', 'Давление'];
+      function sourcePicker() {
+        const option = (id) =>
+          '<option value="' +
+          id +
+          '"' +
+          (order.includes(id) ? ' disabled' : '') +
+          '>' +
+          esc(provider(id)) +
+          '</option>';
+        $('weatherChoice').innerHTML =
+          '<option value="">Выберите источник…</option>' +
+          option('narodmon') +
+          option('mqtt') +
+          Object.entries(catalog)
+            .map(
+              ([name, sites]) =>
+                '<optgroup label="УГМС · ' +
+                esc(name) +
+                '">' +
+                Object.keys(sites)
+                  .map(Number)
+                  .sort((a, b) => provider(a).localeCompare(provider(b), 'ru'))
+                  .map(option)
+                  .join('') +
+                '</optgroup>',
+            )
+            .join('');
+      }
+      async function refreshCatalog() {
+        const button = $('refreshCatalog');
+        button.disabled = true;
+        try {
+          const get = async (url) => {
+            const response = await fetch(url, {
+              credentials: 'omit',
+              referrerPolicy: 'no-referrer',
+              signal: AbortSignal.timeout(12000),
+            });
+            if (!response.ok) throw Error();
+            return response.json();
+          };
+          const regions = await get('https://www.pogoda-sv.ru/user/api/get_region_list');
+          const areas = await Promise.all(
+            Object.values(regions).map(async (r) => {
+              if (!Number.isInteger(r.id)) throw Error();
+              const list = await get(
+                'https://measdata.pogoda-sv.ru/api/v1/station/station?station_response_key=id&meas_response_key=id&region_id=' +
+                  r.id,
+              );
+              const sites = Object.values(list.data.station).filter(
+                (x) => Number.isInteger(x.id) && x.id > 0 && x.id <= 32767 && typeof x.name === 'string',
+              );
+              if (!sites.length) throw Error();
+              return [r.name, Object.fromEntries(sites.map((x) => [x.id, x.name]))];
+            }),
+          );
+          if (!areas.length) throw Error();
+          catalog = Object.fromEntries(areas);
+          if (page === 2) drawOrder();
+          message('Каталог обновлён');
+        } catch {
+          message('Нет связи с каталогом. Доступен сохранённый список.');
+        } finally {
+          button.disabled = false;
+        }
+      }
+      function drawOrder() {
+        $('weatherStack').innerHTML =
+          order
+            .map((id, i) => {
+              const button = (act, icon, hint, disabled = false) =>
+                '<button type="button" data-priority="' +
+                i +
+                '" data-action="' +
+                act +
+                '" aria-label="' +
+                esc(hint + ' · ' + provider(id)) +
+                '"' +
+                (disabled ? ' disabled' : '') +
+                '>' +
+                icon +
+                '</button>';
+              return (
+                '<div class="priority"><b>' +
+                (i + 1) +
+                '</b><div><strong>' +
+                esc(provider(id)) +
+                '</strong><small id="use' +
+                i +
+                '"></small></div><div class="row">' +
+                button('up', '↑', 'Выше', !i) +
+                button('down', '↓', 'Ниже', i === order.length - 1) +
+                button('remove', '×', 'Убрать') +
+                '</div></div>'
+              );
+            })
+            .join('') || '<p class="hint">Погода выключена. Добавьте первый источник.</p>';
+        sourcePicker();
+        $('weatherMqtt').hidden = !order.includes('mqtt');
+        $('mqttNotice').hidden = cfg.mqtt && cfg.feeds.some((f) => f.topic);
+        $('ugmsBlock').hidden = !order.some(Number.isInteger);
+        $('nmActive').textContent = order.includes('narodmon') ? 'В списке' : 'Опрос выключен';
+        usage();
+      }
+      function usage() {
+        order.forEach((id, i) => {
+          const items = metrics.filter((_, t) => sourceOf(state.values[t]) === id);
+          const saved = cfg.weatherOrder.includes(id);
+          $('use' + i).textContent =
+            (typeof id === 'number' ? 'УГМС · ' : '') +
+            (items.join(' · ') || (!saved ? 'После сохранения' : i ? 'Резерв' : 'Нет свежих данных'));
+        });
+      }
+      function changeOrder(b) {
+        const n = +b.dataset.priority;
+        if (b.id === 'addWeather') {
+          const id = +$('weatherChoice').value || $('weatherChoice').value;
+          if (!id || order.includes(id)) return message('Выберите источник');
+          if (typeof id === 'number' && order.filter(Number.isInteger).length >= 4)
+            return message('До четырёх станций УГМС одновременно');
+          if (id === 'narodmon' && $('clearKey').checked)
+            return message('Сначала отмените удаление ключа Narodmon');
+          order.push(id);
+        } else if (b.dataset.action === 'remove') order.splice(n, 1);
+        else {
+          const k = n + (b.dataset.action === 'up' ? -1 : 1);
+          if (k < 0 || k >= order.length) return;
+          [order[n], order[k]] = [order[k], order[n]];
+        }
+        drawOrder();
+        markDirty();
+      }
       function ugmsForm() {
+        order = cfg.weatherOrder.slice();
         return (
-          '<section><div class="top"><h2>Приволжское УГМС</h2><a href="https://www.pogoda-sv.ru/hydrometeocenter/meteodata/" target="_blank" rel="noopener noreferrer">Карта УГМС ↗</a></div>' +
-          '<div class="fields ugms"><label>Приоритетные станции' +
-          options(
-            'ugmsMode',
-            ['УГМС выключено', 'Обе · по свежести', 'Самара ОГМС', 'Речпорт'],
-            cfg.ugmsMode ?? 0,
-          ) +
-          '</label>' +
-          num('ugmsHeight', 'Высота часов над морем, м', cfg.ugmsHeight ?? 0, 0, 255) +
-          num('ugmsPoll', 'Интервал опроса УГМС, мин', cfg.ugmsPoll ?? 10, 5, 30) +
-          '</div><p class="hint">Часы выбирают самый свежий замер для каждого показания. Если его нет или прошло 90 минут, берут данные Narodmon. Для поправки давления укажите высоту с учётом этажа.</p>' +
-          '<div id="observations" class="grid"></div></section>'
+          '<section><h2>Порядок источников</h2><p class="hint">Для каждого показания часы идут сверху вниз до первого доступного значения. Оставьте одну строку, если резерв не нужен.</p>' +
+          '<div id="weatherStack"></div><div class="weatherAdd"><select id="weatherChoice" aria-label="Источник погоды"></select><button type="button" id="addWeather">Добавить</button></div>' +
+          '<div class="top"><small>До четырёх станций УГМС, Narodmon и MQTT</small><button type="button" id="refreshCatalog">Обновить каталог</button></div>' +
+          '<div id="weatherMqtt"><h3>Каналы MQTT</h3><p class="warn" id="mqttNotice">Включите брокер и настройте каналы во вкладке MQTT.</p><div class="fields ugms">' +
+          metrics
+            .map(
+              (label, i) =>
+                '<label>' +
+                label +
+                ' · ' +
+                units[i] +
+                '<select id="wxFeed' +
+                i +
+                '"><option value="0">Пропустить</option>' +
+                cfg.feeds
+                  .map((f, n) =>
+                    f.topic
+                      ? '<option value="' +
+                        (n + 1) +
+                        '"' +
+                        (cfg.weatherChannels[i] === n + 1 ? ' selected' : '') +
+                        '>' +
+                        esc(title(4 + n)) +
+                        '</option>'
+                      : '',
+                  )
+                  .join('') +
+                '</select>' +
+                '</label>',
+            )
+            .join('') +
+          '</div><p class="hint">Выберите настроенные каналы MQTT. Давление передавайте в мм рт. ст. Для пропущенных показаний часы перейдут к следующему источнику.</p></div></section>' +
+          '<section id="ugmsBlock"><div class="top"><h2>Приволжское УГМС</h2><a href="https://www.pogoda-sv.ru/hydrometeocenter/meteodata/" target="_blank" rel="noopener noreferrer">Карта УГМС ↗</a></div>' +
+          '<div class="fields ugms">' +
+          num('ugmsHeight', 'Высота часов над морем, м', cfg.ugmsHeight, 0, 255) +
+          num('ugmsPoll', 'Интервал опроса, мин', cfg.ugmsPoll, 5, 30) +
+          num('ugmsTtl', 'Время жизни, мин', cfg.ugmsTtl, 15, 240) +
+          '</div><div id="observations" class="grid"></div></section>'
         );
       }
       function ugmsHealth(site) {
@@ -1430,11 +1645,15 @@
                 ];
               });
               const pa = site.values[2].pa;
-              if (pa) rows.push(['Без поправки', fmt(2, pa * 0.0075006168) + ' мм рт. ст.']);
+              if (pa)
+                rows.push([
+                  site.values[2].raw ? 'Нет поправки' : 'Без поправки',
+                  fmt(2, pa * 0.0075006168) + ' мм рт. ст.',
+                ]);
               return (
                 '<div class="card"><div class="top"><strong>' +
-                stationName(site.id) +
-                (site.id === 54 ? ' · 136 м' : ' · 37 м') +
+                esc(stationName(site.id)) +
+                (site.id === 54 ? ' · 136 м' : site.id === 45 ? ' · 37 м' : '') +
                 '</strong><a target="_blank" rel="noopener noreferrer" href="' +
                 esc(url) +
                 '">JSON ↗</a></div><small>' +
@@ -1454,7 +1673,7 @@
         return (
           ugmsForm() +
           '<section><div class="top"><h2>Narodmon</h2>' +
-          field('weather', 'Получать данные', cfg.weather, 'checkbox') +
+          '<small id="nmActive"></small>' +
           '</div><div class="fields">' +
           secret('key', 'Ключ API Narodmon', cfg.hasKey) +
           num('poll', 'Интервал, с', cfg.poll, 60, 3600) +
@@ -1943,7 +2162,7 @@
           $('admin').closest('label').hidden = $('admin').disabled;
           $('admin').required = !cfg.hasAdmin && !$('admin').disabled;
         }
-        if (page === 2) $('key').required = $('weather').checked && !cfg.hasKey;
+        if (page === 2) $('key').required = order.includes('narodmon') && !cfg.hasKey;
         if (page === 3) {
           $('addFeed').disabled = cfg.feeds.every((_, j) => $('topic' + j));
           $('host').required = $('mqtt').checked;
@@ -1991,6 +2210,7 @@
         if (page === 2) {
           stations = [];
           sel = 0;
+          drawOrder();
           mapSetup();
           drawStations();
           pins();
@@ -2026,10 +2246,10 @@
         $('network').className = s.network === 'online' ? '' : 'warn';
         $('saveState').textContent = s.saveError ? 'Ошибка записи' : s.dirty ? 'Сохраняем…' : '';
         const sites = s.ugms || [];
-        const ugms = !cfg.ugmsMode
+        const ugms = !cfg.weatherOrder.some(Number.isInteger)
           ? 'Выключено'
           : sites
-              .filter((site) => s.values.some((v) => v.ugms === site.id))
+              .filter((site) => site.values.some((v) => v.v != null))
               .map((site) => stationName(site.id))
               .join(' · ') ||
             (sites.some((site) => site.pollAge != null) ? 'Нет свежих замеров' : 'Ожидание опроса');
@@ -2063,7 +2283,11 @@
             pressure.v != null
               ? fmt(2, pressure.v) +
                 ' мм рт. ст. · ' +
-                (pressure.ugms ? stationName(pressure.ugms) : pressureLabel + ' № ' + pressure.station) +
+                (pressure.mqtt
+                  ? 'MQTT · ' + title(pressure.mqtt + 3)
+                  : pressure.ugms
+                    ? stationName(pressure.ugms)
+                    : pressureLabel + ' № ' + pressure.station) +
                 ' · ' +
                 age(pressure.age)
               : s.pressureNext
@@ -2083,7 +2307,7 @@
           ['Задержки при загрузке', s.pollLate],
           ['Задержки всего', s.late],
         ];
-        const diag = (name, rows) => '<section><h2>' + name + '</h2>' + pairs(rows) + '</section>';
+        const diag = (name, rows) => '<section><h2>' + esc(name) + '</h2>' + pairs(rows) + '</section>';
         if (page === 4) {
           const online = s.network === 'online' && !s.recovery;
           $('liveWifi').textContent = online ? cfg.ssid + ' · ' + s.rssi + ' дБм' : 'Нужна сеть Wi-Fi';
@@ -2128,15 +2352,17 @@
                   '</span></div><small>' +
                   (v.v == null
                     ? 'Нет данных'
-                    : (v.ugms
-                        ? stationName(v.ugms)
-                        : v.station
-                          ? (i === 2 ? pressureLabel : 'Narodmon') + ' · № ' + v.station
-                          : i < 3
-                            ? rules[v.temperatureMode] || 'Narodmon'
-                            : i === 3
-                              ? 'DS18B20'
-                              : 'MQTT') +
+                    : (v.mqtt
+                        ? 'MQTT · ' + esc(title(v.mqtt + 3))
+                        : v.ugms
+                          ? esc(stationName(v.ugms))
+                          : v.station
+                            ? (i === 2 ? pressureLabel : 'Narodmon') + ' · № ' + v.station
+                            : i < 3
+                              ? rules[v.temperatureMode] || 'Narodmon'
+                              : i === 3
+                                ? 'DS18B20'
+                                : 'MQTT') +
                       ' · ' +
                       age(v.age)) +
                   '</small></div>',
@@ -2158,7 +2384,8 @@
               ['Без перезагрузки', age(s.uptime)],
             ]);
         } else if (page === 2) {
-          $('observations').innerHTML = observations(sites);
+          usage();
+          $('observations').innerHTML = observations(sites.filter((site) => order.includes(site.id)));
           $('details').innerHTML = pairs(nm);
           if (shownWeather !== s.weatherAt) loadStations();
           const wait =
@@ -2247,10 +2474,9 @@
           for (const k of [
             'key',
             'clearKey',
-            'ugmsMode',
+            'ugmsTtl',
             'ugmsHeight',
             'ugmsPoll',
-            'weather',
             'radius',
             'lat',
             'lon',
@@ -2259,6 +2485,9 @@
             'requiredSensor',
           ])
             copy(next, k);
+          next.weatherOrder = order.slice();
+          next.weather = order.includes('narodmon');
+          next.weatherChannels = metrics.map((_, i) => +$('wxFeed' + i).value);
           next.temperatureMode = +$('rule').value;
           next.pin.forEach((_, i) => copy(next.pin, i, 'pin' + i));
         } else if (page === 3) {
@@ -2319,7 +2548,7 @@
           Object.assign(mapState, mapHome(), { zoom: 0 });
           showMap();
         }
-        if (['edit', 'wall', 'importFile', 'compareSsid'].includes(e.target.id)) return;
+        if (['weatherChoice', 'edit', 'wall', 'importFile', 'compareSsid'].includes(e.target.id)) return;
         if (page === 1) {
           if (e.target.id === 'newSource') {
             resetNewFeed();
@@ -2361,6 +2590,8 @@
           doControl(b);
           return;
         }
+        if (b.id === 'addWeather' || b.dataset.priority != null) return changeOrder(b);
+        if (b.id === 'refreshCatalog') return refreshCatalog();
         if (b.id === 'moreValues') {
           b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
           update();
@@ -2379,7 +2610,10 @@
           $(k).disabled = box.checked;
           $(k).value = '';
           b.textContent = box.checked ? 'Отменить действие' : clearLabels[k];
-          if (k === 'key' && box.checked) $('weather').checked = false;
+          if (k === 'key' && box.checked) {
+            order = order.filter((v) => v !== 'narodmon');
+            drawOrder();
+          }
           markDirty();
           return;
         }

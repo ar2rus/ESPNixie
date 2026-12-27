@@ -1,7 +1,8 @@
-import gzip, hashlib, pathlib
+from compress_image import compress
+import hashlib, pathlib
 out = pathlib.Path("build")
 firmware = (out / "ESPNixie.bin").read_bytes()
-compressed = gzip.compress(firmware, compresslevel=9, mtime=0)
+compressed = compress(firmware)
 (out / "ESPNixie.bin.gz").write_bytes(compressed)
 # Reserve one extra sector on the smallest supported FLASH_MAP_NO_FS target.
 available = 0xFB000 - ((len(firmware)+4095)//4096 + 1)*4096

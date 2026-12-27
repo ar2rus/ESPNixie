@@ -23,6 +23,7 @@ jobs:
           arduino-cli core update-index --additional-urls "$INDEX"
           arduino-cli core install esp8266:esp8266@3.1.2 --additional-urls "$INDEX"
           bash scripts/deps.sh
+          python3 -m pip install zopfli==0.2.3.post1
       - name: Test parsing, display logic, settings and UI
         run: bash scripts/test.sh
       - name: Build firmware and check OTA budget

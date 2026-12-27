@@ -25,6 +25,6 @@ void clearWeather();
 void lineStatus(JsonDocument &d);
 extern uint32_t headerMs, bodyMs;
 
-extern int ugmsSelected[3];
-extern ugms::Stations samara;
+extern int weatherSource[3];
+extern ugms::Stations stationsUgms;
 void ugmsStatus(JsonDocument &d, uint32_t now);
