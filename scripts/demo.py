@@ -6,7 +6,7 @@ base = Path(__file__).resolve().parents[1]
 html=(base/'web/index.html').read_text()
 cfg=dict(alarmHour=7,alarmMinute=0,alarmEnabled=False,adminEnabled=False,ssid="Home", dhcp=True, admin="",ota="",ip="",mask="255.255.255.0",
          gateway="",dns="",ntp="pool.ntp.org",utc=240,zone=4,weather=True,key="",lat=53.20,lon=50.15,
-         radius=10,limit=20,poll=150,ugmsMode=2,ugmsHeight=100,ugmsPoll=10,ugmsTtl=90,
+         radius=10,limit=20,poll=150,ugmsMode=2,ugmsHeight=100,ugmsPoll=10,ugmsTtl=90,pressureHours=3,
          weatherOrder=[54,"narodmon"],weatherChannels=[0,0,0],requiredSensor=1,temperatureMode=1,pin=[0,0,0],mqtt=True,controlEnabled=True,remoteReboot=False,base='home/espnixie-demo',host="broker.local",
          user="",password="",port=1883,active=0,hasAdmin=True,hasPass=True,hasKey=True,
          hasPassword=False,hasOta=False)
@@ -62,7 +62,16 @@ function filterStations(){
 }
 filterStations();
 document.addEventListener('click',e=>{if(e.target.id==='raw')e.target.href=rawDemo},true);
-let live={mode:'auto',running:false,paused:false},since=0,held=0,countdown=0;
+let live={mode:'auto',running:false,paused:false},since=0,held=0,countdown=0,previewUntil=0;
+const demoChange=h=>({3:1.6,6:-1.3,12:0.2})[h];
+function gradientColors(base,delta){
+ const strength=Math.min(100,40+(Math.round(Math.abs(delta)*10)-5)*4);
+ const target=delta>0?0x10ff42:0xff1608;
+ return Array.from({length:6},(_,i)=>{
+   const w=(delta>0?i+1:6-i)*strength;
+   return [0,8,16].reduce((c,n)=>c|(Math.round((((base>>n)&255)*(600-w)+((target>>n)&255)*w)/600)<<n),0);
+ });
+}
 function display(){
  const c=demo.settings,s=demo.status;
  const modes=['clock','t','h','p','i','mqtt1','mqtt2','mqtt3','mqtt4','number','alarm','stopwatch','timer'];
@@ -75,6 +84,11 @@ function display(){
    let t=Math.floor((Date.now()-began)/1000)%steps.reduce((a,x)=>a+x.seconds,0);
    screen=steps.find(x=>(t-=x.seconds)<0)?.source||0;
  }
+ const profile=c.modes[c.active],remaining=previewUntil-Date.now();
+ const preview=remaining>0 && profile.light && profile.brightness && s.values[2].v!=null ? (remaining>3000?1:-1) : 0;
+ if(preview)screen=3;
+ const delta=preview?preview*2:demoChange(c.pressureHours);
+ const gradient=screen===3&&profile.light&&profile.brightness&&Math.abs(delta)>=0.5?gradientColors(profile.color,delta):undefined;
  const hms=n=>new Date(n).toISOString().slice(11,19).replaceAll(':','');
  let digits=hms((initialEpoch+s.utc*60)*1000+Date.now()-began),dots=42,negative=false;
  if(screen>0&&screen<=8){
@@ -88,7 +102,7 @@ function display(){
  if(screen===9){digits=live.number.padStart(6);dots=0;}
  if(screen===12){digits=hms(Math.ceil((countdown-dt)/1000)*1000);dots=10;}
  if(screen===11){let ms=live.paused?held:dt;digits=hms(ms).slice(2)+Math.floor(ms/100)%10+' ';dots=10;}
- return {...live,screen,digits,dots,negative,signal:screen===10,alarmEnabled:c.alarmEnabled,alarmHour:c.alarmHour,alarmMinute:c.alarmMinute}
+ return {...live,screen,digits,dots,negative,preview,gradient,signal:screen===10,alarmEnabled:c.alarmEnabled,alarmHour:c.alarmHour,alarmMinute:c.alarmMinute}
 }
 const remoteFetch=window.fetch.bind(window);
 window.fetch=async (url,options)=>{
@@ -106,12 +120,15 @@ window.fetch=async (url,options)=>{
   const payload=JSON.parse(options.body);
   if(key==='control'){
     const {cmd,value:v}=payload;
-    if(cmd==='schedule'){
+    if(cmd==='trend'&&v==='test'){
+      previewUntil=Date.now()+6000;
+    }else if(cmd==='schedule'){
       demo.settings.alarmEnabled=v!=='off';
       if(v!=='off')[demo.settings.alarmHour,demo.settings.alarmMinute]=v.split(':').map(Number);
     }else if(cmd==='stopwatch'&&v==='pause'){held=Date.now()-since;live.paused=true;}
     else if(cmd==='stopwatch'&&v==='resume'){since=Date.now()-held;live.paused=false;}
     else{
+      previewUntil=0;
       since=Date.now();live.running=cmd==='stopwatch'&&v==='start';live.paused=false;
       live.mode=cmd==='mode'?v: ['0','off','stop'].includes(v)&&cmd!=='number'?'auto':cmd;
       if(cmd==='timer')countdown=Number(v)*1000;
@@ -140,6 +157,8 @@ window.fetch=async (url,options)=>{
    for (const secret of ['admin','key','password','pass','ota']) demo.settings[secret]='';
   } else if(key==='light'){
    demo.settings.active=payload.active;
+   demo.settings.pressureHours=payload.pressureHours;
+   delete payload.pressureHours;
    Object.assign(demo.settings.modes[payload.active],payload);
   }
   return Response.json({restart:false})
@@ -188,6 +207,8 @@ window.fetch=async (url,options)=>{
    if(candidate)candidate.forEach((v,i)=>{if(v.v!=null&&selected[i].v==null)selected[i]=v});
   }
   selected.forEach((v,i)=>s.values[i]=v);
+  s.pressureHours=c.pressureHours;
+  if(c.pressureHours&&s.values[2].v!=null)Object.assign(s.values[2],{delta:demoChange(c.pressureHours),span:c.pressureHours*60,points:c.pressureHours*6+1,trend:({3:2,6:3,12:1})[c.pressureHours]});
  }
  return Response.json(demo[key])
 }

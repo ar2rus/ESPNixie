@@ -83,8 +83,9 @@ static void message(char *topic, char *data, AsyncMqttClientMessageProperties pr
       continue;
     float value;
     uint32_t lag;
-    if (extract(packet.data, feed, value, time(nullptr), lag))
-      readings[4 + i].set(value, millis(), lag);
+    uint32_t epoch = time(nullptr);
+    if (extract(packet.data, feed, value, epoch, lag))
+      readings[4 + i].set(value, millis(), lag, validTime(epoch) ? epoch - lag : 0);
     else
       ++invalidMessages;
   }

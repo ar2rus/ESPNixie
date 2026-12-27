@@ -134,7 +134,7 @@ struct Site {
       float v = sample.raw;
       if (!t)
         v = roundf((v - 273.15f) * 10) / 10;
-      readings[t].set(v, now, epoch - sample.stamp);
+      readings[t].set(v, now, epoch - sample.stamp, sample.stamp);
     }
     pressureAt(height);
   }

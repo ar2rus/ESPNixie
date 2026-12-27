@@ -267,6 +267,11 @@
       .tube:nth-child(4) {
         margin-right: 3%;
       }
+      .tube.gradient {
+        box-shadow:
+          inset 0 -12px 23px -11px var(--minusGlow),
+          0 11px 16px -5px var(--minusGlow);
+      }
       .tube:before {
         content: '';
         position: absolute;
@@ -310,6 +315,27 @@
         justify-content: space-between;
         gap: 8px;
         margin-top: 18px;
+      }
+      #pressureHours {
+        width: auto;
+        margin: 0;
+      }
+      #gradientTools {
+        margin-top: 10px;
+        gap: 10px;
+      }
+      #gradientTest {
+        color: var(--accent);
+        padding: 5px 0;
+        border: 0;
+        background: none;
+        font-size: 13px;
+      }
+      .rising {
+        color: var(--green);
+      }
+      .falling {
+        color: #ff8877;
       }
       .control label {
         display: flex;
@@ -714,8 +740,17 @@
         margin-top: 16px;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
       }
+      #observations dl div {
+        flex-wrap: wrap;
+        gap: 3px 6px;
+      }
       #observations dd {
-        flex-shrink: 0;
+        max-width: 100%;
+      }
+      @media (min-width: 366px) and (max-width: 399px) {
+        #observations dl {
+          font-size: 13px;
+        }
       }
       @media (max-width: 365px) {
         #observations dl div {
@@ -984,6 +1019,7 @@
         seen = 0,
         timer,
         lightTimer,
+        queuedLight,
         pending = Promise.resolve(),
         working = false,
         lightUntil = 0;
@@ -1149,7 +1185,22 @@
           '<div class="control">' +
           field('color', 'Фон', hex(p.color), 'color') +
           field('minus', 'Минус', hex(p.minus), 'color') +
-          '</div><p id="sign" class="hint"></p></div></div>' +
+          '</div><p id="sign" class="hint"></p>' +
+          '<div class="control"><label for="pressureHours">Динамика давления</label><select id="pressureHours">' +
+          [3, 6, 12, 0]
+            .map(
+              (h) =>
+                '<option value="' +
+                h +
+                '"' +
+                (h === (cfg.pressureHours || 0) ? ' selected' : '') +
+                '>' +
+                (h ? 'За ' + h + ' ч' : 'Выкл.') +
+                '</option>',
+            )
+            .join('') +
+          '</select></div><div class="top" id="gradientTools"><small><span class="rising">↗ Рост</span> · <span class="falling">↘ Падение</span></small>' +
+          '<button id="gradientTest" type="button" data-cmd="trend" data-arg="test">Проверить градиент</button></div></div></div>' +
           controls() +
           '<div class="top" style="margin-top:26px"><h2>Данные датчиков</h2><button type="button" id="moreValues" aria-pressed="false">Все источники</button></div><p class="hint" id="valuesHint"></p><div class="metrics" id="values"></div><div class="grid" id="details"></div>'
         );
@@ -1215,7 +1266,14 @@
         }
         b.disabled = true;
         try {
+          if (cmd === 'trend') {
+            if (!$('light').checked || !$('brightness').valueAsNumber)
+              return message('Включите подсветку и прибавьте яркость.');
+            if (state.values[2].v == null) return message('Ждём первое показание давления.');
+            await flushLight();
+          }
           await api('control', { cmd, value });
+          if (cmd === 'trend') message('Проверка на лампах · 3 с роста, затем 3 с падения');
           if (cmd === 'schedule') {
             signalDirty = false;
             cfg.alarmEnabled = value !== 'off';
@@ -1249,12 +1307,21 @@
                   : d.screen > 8
                     ? ['Число', 'Сигнал', 'Секундомер', 'Таймер'][d.screen - 9]
                     : title(d.screen - 1);
-          $('current').textContent = (d.negative ? '− ' : '') + name;
+          $('current').textContent = d.preview
+            ? 'Проверка · ' + (d.preview > 0 ? 'Рост' : 'Падение')
+            : (d.negative ? '− ' : '') + name;
           document.querySelectorAll('.tube').forEach((el, i) => {
             const ch = d.digits[i];
             el.querySelector('b').textContent = ch;
             el.classList.toggle('point', Boolean(d.dots & (1 << i)));
-            el.style.setProperty('--minusGlow', d.negative && ch !== ' ' ? $('minus').value : 'var(--glow)');
+            el.classList.toggle('gradient', Boolean(d.gradient));
+            const glow = d.gradient
+              ? hex(d.gradient[i]) +
+                Math.round(255 * Math.sqrt(+$('brightness').value / 255))
+                  .toString(16)
+                  .padStart(2, '0')
+              : 'var(--glow)';
+            el.style.setProperty('--minusGlow', d.negative && ch !== ' ' ? $('minus').value : glow);
           });
           $('liveMode').textContent = d.signal
             ? 'Световой сигнал'
@@ -1281,6 +1348,7 @@
         }
       }
       function showSign() {
+        $('gradientTools').hidden = !+$('pressureHours').value;
         const a = $('color').value,
           b = $('minus').value;
         const diff = [1, 3, 5].reduce(
@@ -1324,13 +1392,22 @@
         };
         Object.assign(p, data);
         delete p.active;
+        data.pressureHours = cfg.pressureHours = +$('pressureHours').value;
         showSign();
         clearTimeout(lightTimer);
-        lightTimer = setTimeout(() => {
+        queuedLight = data;
+        lightTimer = setTimeout(flushLight, 160);
+      }
+      function flushLight() {
+        if (queuedLight) {
+          clearTimeout(lightTimer);
+          const data = queuedLight;
+          queuedLight = null;
           pending = pending
             .then(() => api('light', data))
             .catch((e) => message('Не удалось сохранить. ' + e.message));
-        }, 160);
+        }
+        return pending;
       }
       const maxSteps = 16;
       let steps, feeds;
@@ -1564,15 +1641,6 @@
         $('weatherMqtt').hidden = !order.includes('mqtt');
         $('mqttNotice').hidden = cfg.mqtt && cfg.feeds.some((f) => f.topic);
         $('ugmsBlock').hidden = !order.some(Number.isInteger);
-        const enabled = order.includes('narodmon');
-        if (enabled !== cfg.weather)
-          $('nmActive').textContent = enabled
-            ? 'Опрос начнётся после сохранения'
-            : 'Опрос прекратится после сохранения';
-        else
-          $('nmActive').textContent = enabled
-            ? 'Опрос каждые ' + cfg.poll + ' с, даже в резерве'
-            : 'Опрос выключен';
         usage();
       }
       function usage() {
@@ -1668,22 +1736,14 @@
                 const time = v.at && new Date((v.at + state.utc * 60) * 1000).toISOString().slice(11, 16);
                 const used = state.values[i].ugms === site.id ? ' ✓' : '';
                 const value = fmt(i, v.v) + ' ' + units[i];
+                let info = '';
                 if (i === 2 && v.pa && !v.raw && v.v != null) {
-                  const station = fmt(i, v.pa * 0.0075006168);
-                  // Show the difference between the two displayed tenths.
+                  // Height correction, not the change over time.
                   const delta = Math.round(v.v * 10) - Math.round(v.pa * 0.075006168);
-                  const change = (delta > 0 ? '+' : delta < 0 ? '−' : '') + fmt(i, Math.abs(delta) / 10);
-                  rows.push(['Давление на станции', station + ' ' + units[i] + ' · ' + time]);
-                  rows.push([
-                    'Расчёт для часов · ' + cfg.ugmsHeight + ' м',
-                    value + ' (' + change + ')' + used,
-                  ]);
-                } else {
-                  rows.push([
-                    v.raw ? 'Давление без поправки' : metrics[i],
-                    v.v == null ? '—' : value + ' · ' + time + used,
-                  ]);
+                  info = ' (' + (delta > 0 ? '+' : delta < 0 ? '−' : '') + fmt(i, Math.abs(delta) / 10) + ')';
                 }
+                if (time) info += ' · ' + time;
+                rows.push([metrics[i], v.v == null ? '—' : value + info + used]);
               });
               return (
                 '<div class="card"><div class="top"><strong>' +
@@ -1707,9 +1767,7 @@
       function weatherForm() {
         return (
           ugmsForm() +
-          '<section id="narodmon"><div class="top"><h2>Narodmon</h2>' +
-          '<small id="nmActive"></small>' +
-          '</div><div class="fields">' +
+          '<section id="narodmon"><h2>Narodmon</h2><div class="fields">' +
           secret('key', 'Ключ API Narodmon', cfg.hasKey) +
           num('poll', 'Интервал, с', cfg.poll, 60, 3600) +
           num('radius', 'Радиус, км', cfg.radius, 1, 111) +
@@ -2273,6 +2331,35 @@
         ];
         return states[s.probeState] || (s.probe ? 'В сети' : 'Недоступен');
       }
+      function pressureHint(v) {
+        const h = cfg.pressureHours;
+        if (!h || v.v == null) return '';
+        if (state.pressureHours !== h) return '<small>Обновляем…</small>';
+        const n = v.points || 0;
+        const count =
+          n +
+          ' ' +
+          (n % 100 >= 11 && n % 100 <= 14
+            ? 'замеров'
+            : n % 10 === 1
+              ? 'замер'
+              : [2, 3, 4].includes(n % 10)
+                ? 'замера'
+                : 'замеров');
+        if (!v.trend || v.delta == null) return '<small>Собираем за ' + h + ' ч · ' + count + '</small>';
+        const label = [
+          '',
+          '→ Стабильно',
+          '↗ Рост',
+          '↘ Падение',
+          '↗ Вверх после спада',
+          '↘ Вниз после роста',
+          '→ Выровнялось',
+        ][v.trend];
+        const style = [2, 4].includes(v.trend) ? 'rising' : [3, 5].includes(v.trend) ? 'falling' : '';
+        const net = (v.delta > 0 ? '+' : '') + fmt(2, v.delta) + ' мм за ' + h + ' ч';
+        return '<small class="' + style + '">' + label + '</small><small>' + net + ' · ' + count + '</small>';
+      }
       function update() {
         const s = state;
         $('network').textContent =
@@ -2362,6 +2449,7 @@
             $('brightness').value = p.brightness;
             $('color').value = hex(p.color);
             $('minus').value = hex(p.minus);
+            $('pressureHours').value = cfg.pressureHours = s.pressureHours || 0;
           }
           clockFace();
           showSign();
@@ -2401,7 +2489,9 @@
                                 : 'MQTT') +
                       ' · ' +
                       age(v.age)) +
-                  '</small></div>',
+                  '</small>' +
+                  (i === 2 ? pressureHint(v) : '') +
+                  '</div>',
             )
             .join('');
           if (!$('values').innerHTML)
@@ -2576,7 +2666,8 @@
       };
       $('view').oninput = (e) => {
         if (!page) {
-          if (['active', 'light', 'brightness', 'color', 'minus'].includes(e.target.id)) lighting();
+          if (['active', 'light', 'brightness', 'color', 'minus', 'pressureHours'].includes(e.target.id))
+            lighting();
           if (e.target.id === 'alarmTime') signalDirty = true;
           return;
         }
@@ -2622,7 +2713,7 @@
       $('view').onclick = (e) => {
         const b = e.target.closest('button');
         if (!b) return;
-        if (!page && b.closest('.actions')) {
+        if (!page && (b.closest('.actions') || b.id === 'gradientTest')) {
           doControl(b);
           return;
         }
@@ -2738,7 +2829,7 @@
         const btn = document.querySelector('.primary');
         btn.disabled = true;
         try {
-          await pending;
+          await flushLight();
           const r = await api('settings', candidate);
           dirty = false;
           if (r.restart) {

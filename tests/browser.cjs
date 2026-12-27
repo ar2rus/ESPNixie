@@ -60,6 +60,50 @@ const assert = require('node:assert/strict');
       assert.equal(await page.locator('#values .card').count(), 2);
       await page.click('#moreValues');
       assert.equal(await page.locator('#values .card').count(), 6);
+      assert.equal(await page.inputValue('#pressureHours'), '3');
+      assert.match(await page.innerText('#values'), /Рост[\s\S]*\+1,6 мм за 3 ч · 19 замеров/);
+      for (const [hours, expected] of [
+        [6, /Падение[\s\S]*37 замеров/],
+        [12, /Стабильно[\s\S]*73 замера/],
+        [0, null],
+        [3, /Рост/],
+      ]) {
+        await page.selectOption('#pressureHours', String(hours));
+        await page.waitForFunction((h) => demo.settings.pressureHours === h, hours);
+        await page.evaluate(() => refresh());
+        assert.equal(await page.isVisible('#gradientTest'), !!hours);
+        if (expected) assert.match(await page.innerText('#values'), expected);
+        else assert.doesNotMatch(await page.innerText('#values'), /замер/);
+      }
+      await page.click('#gradientTest');
+      await page.waitForFunction(() => document.getElementById('current').textContent === 'Проверка · Рост');
+      assert.equal(await page.evaluate(() => display().gradient[5]), 0x10ff42);
+      await page.evaluate(() => {
+        previewUntil = Date.now() + 2450;
+      });
+      await page.waitForFunction(
+        () => document.getElementById('current').textContent === 'Проверка · Падение',
+      );
+      assert.equal(await page.evaluate(() => display().gradient[0]), 0xff1608);
+      await page.evaluate(() => {
+        previewUntil = 0;
+      });
+      await page.waitForFunction(() => !document.getElementById('current').textContent.includes('Проверка'));
+      assert.equal(await page.evaluate(() => demo.settings.pressureHours), 3);
+      assert.deepEqual(
+        await page.evaluate(() =>
+          [
+            pressureHint({ v: 761, points: 1, trend: 0 }),
+            pressureHint({ v: 761, points: 4, trend: 4, delta: 0 }),
+            pressureHint({ v: 761, points: 19, trend: 5, delta: 0.3 }),
+          ].map((s) => s.replace(/<[^>]+>/g, '')),
+        ),
+        [
+          'Собираем за 3 ч · 1 замер',
+          '↗ Вверх после спада0,0 мм за 3 ч · 4 замера',
+          '↘ Вниз после роста+0,3 мм за 3 ч · 19 замеров',
+        ],
+      );
       const roomFrame = await page.evaluate(() => {
         const feed = demo.settings.feeds[0],
           reading = demo.status.values[4],
@@ -118,7 +162,7 @@ const assert = require('node:assert/strict');
       );
       assert((await page.locator('#stationSummary').innerText()).includes('10 км'));
       assert.equal(await page.locator('#narodmon #radar').count(), 1);
-      assert.match(await page.innerText('#nmActive'), /150 с, даже в резерве/);
+      assert.doesNotMatch(await page.innerText('#narodmon'), /даже в резерве/);
       assert(await page.isHidden('#raw'));
       await page.click('#narodmon #response summary');
       assert(await page.isVisible('#raw'));
@@ -141,7 +185,7 @@ const assert = require('node:assert/strict');
       assert.match(await page.innerText('#observations'), /Самара ОГМС/);
       assert.match(
         await page.innerText('#observations'),
-        /Давление на станции\s+760,0 мм рт\. ст\. · \d\d:\d\d\s+Расчёт для часов · 100 м\s+763,6 мм рт\. ст\. \(\+3,6\) ✓/,
+        /Давление\s+763,6 мм рт\. ст\. \(\+3,6\) · \d\d:\d\d ✓/,
       );
       assert(await page.isVisible('#raw'));
       await page.click('#response summary');
@@ -149,7 +193,7 @@ const assert = require('node:assert/strict');
       const rawStation = await page.evaluate(() =>
         observations([{ id: 46, values: [{}, {}, { v: 760, at: state.epoch, pa: 101330, raw: true }] }]),
       );
-      assert.match(rawStation, /Давление без поправки/);
+      assert.match(rawStation, /Давление<\/dt><dd>760,0 мм рт\. ст\. · \d\d:\d\d<\/dd>/);
       assert.equal(rawStation.match(/760,0/g).length, 1);
       const addSource = async (id) => {
         await page.selectOption('#weatherChoice', String(id));
@@ -171,10 +215,7 @@ const assert = require('node:assert/strict');
       await moveSource(1, 'up');
       await saveSources([45, 54, 'narodmon']);
       assert.equal(await page.evaluate(() => state.values[2].ugms), 45);
-      assert.match(
-        await page.locator('#observations .card').first().innerText(),
-        /Расчёт для часов · 120 м\s+.*\(−/,
-      );
+      assert.match(await page.locator('#observations .card').first().innerText(), /Давление\s+.*\(−/);
       assert.equal(await page.evaluate(() => state.values[1].ugms), 54);
       assert.equal(await page.inputValue('#ugmsHeight'), '120');
       assert.equal(await page.inputValue('#ugmsPoll'), '15');
@@ -189,9 +230,8 @@ const assert = require('node:assert/strict');
       assert.match(await page.innerText('#observations'), /Богатое/);
       await moveSource(1, 'remove');
       await moveSource(0, 'remove');
-      assert.match(await page.innerText('#nmActive'), /прекратится после сохранения/);
       await saveSources([46]);
-      assert.equal(await page.innerText('#nmActive'), 'Опрос выключен');
+      assert.equal(await page.innerText('#stationSummary'), 'Опрос выключен');
       assert.equal(await page.evaluate(() => state.values[2].ugms), 46);
       await addSource('mqtt');
       await page.selectOption('#wxFeed2', '1');

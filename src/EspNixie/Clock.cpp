@@ -17,6 +17,7 @@ extern "C" {
 #include "Control.h"
 #include "Sources.h"
 #include "HistoryObservation.h"
+#include "PressureTrend.h"
 #include "Ui.generated.h"
 
 // Locate EEPROM and the OTA staging area using the flash JEDEC capacity.
@@ -38,6 +39,65 @@ char apName[24];
 bool restartPending, otaRunning, recovery, pendingBoot;
 // Keep the eboot command area (RTC words 0..31) untouched.
 constexpr uint32_t bootWord = 96, bootMagic = 0x45534b00;
+constexpr uint32_t trendWord = 32;
+PressureHistory trend;
+static_assert(WeatherOrder::maxSites == PressureHistory::narodmon, "Overlapping pressure sources");
+static_assert(sizeof(trend) % 4 == 0 && trendWord + sizeof(trend) / 4 <= bootWord, "RTC overlap");
+PressureChange change;
+bool trendRtc = true;
+uint32_t trendCrc(const void *p, size_t size) { return crc32(p, size); }
+void observePressure() {
+  const auto &r = readings[2];
+  if (!r.valid || !validTime(r.measured)) {
+    change = {};
+    return;
+  }
+  const uint32_t now = time(nullptr);
+  const int from = weatherSource[2];
+  float mm = r.value;
+  unsigned source;
+  uint32_t key;
+  if (from > 0) {
+    key = from;
+    // Keep temperature and the user-adjustable height out of the trend.
+    const int index = stationsUgms.index(from);
+    if (index < 0) {
+      change = {};
+      return;
+    }
+    source = index;
+    mm = stationsUgms.sites[index].saved.data[2].raw * 0.0075006168f;
+  } else if (from == WeatherOrder::narodmon) {
+    source = PressureHistory::narodmon;
+    key = selected[2] >= 0 ? weather.list[selected[2]].id : pressure.station;
+  } else if (from == WeatherOrder::mqtt && config.order.channels[2]) {
+    source = PressureHistory::mqtt;
+    const auto &feed = config.feeds[config.order.channels[2] - 1];
+    key = crc32(config.host, sizeof config.host);
+    key = crc32(&config.port, sizeof config.port, key);
+    key = crc32(feed.topic, sizeof feed.topic, key);
+    key = crc32(feed.field, sizeof feed.field, key);
+  } else {
+    change = {};
+    return;
+  }
+  // Rendering runs at 20 Hz. A repeated observation must not weight the fit.
+  static uint32_t lastAt, lastKey;
+  static unsigned lastSource, lastHours;
+  static float previous;
+  if ((change.points || !config.pressureHours) && lastAt == r.measured && lastKey == key &&
+      lastSource == source && lastHours == config.pressureHours && previous == mm && r.measured <= now)
+    return;
+  lastAt = r.measured;
+  lastKey = key;
+  lastSource = source;
+  lastHours = config.pressureHours;
+  previous = mm;
+  if (trend.observe(now, r.measured, source, key, mm, config.pressureHours, change)) {
+    trend.checksum = trend.digest(trendCrc);
+    trendRtc = ESP.rtcUserMemoryWrite(trendWord, reinterpret_cast<uint32_t *>(&trend), sizeof trend);
+  }
+}
 void markBoot() {
   uint32_t previous = 0;
   ESP.rtcUserMemoryRead(bootWord, &previous, sizeof previous);
@@ -109,6 +169,7 @@ bool loadSector(EEPROMClass &storage) {
 bool persist(Settings &s) {
   s.checksum = checksum(s);
   s.orderChecksum = crc32(&s, offsetof(Settings, orderChecksum));
+  s.trendChecksum = crc32(&s, offsetof(Settings, trendChecksum));
   EEPROM.begin(sizeof s);
   EEPROM.put(0, s);
   return EEPROM.end();
@@ -200,8 +261,11 @@ struct Watch {
 enum Action { Automatic = -1, Number = channels + 1, Alarm, Stopwatch, Countdown };
 int manual = Automatic, screen = 0, cursor = -1;
 uint32_t since, manualSince, duration, number;
+uint32_t previewSince, tints[6];
+bool testingTrend, gradient;
 uint8_t width;
 void command(int what, uint32_t ms) {
+  testingTrend = false;
   publishChanges();
   manual = what;
   duration = ms;
@@ -214,21 +278,24 @@ void command(int what, uint32_t ms) {
     since = manualSince;
   }
 }
-void backlight(const Profile &p, uint8_t negative, bool alarm, uint32_t now) {
+void backlight(const Profile &p, uint8_t negative, bool alarm, uint32_t now, PressureChange delta = {}) {
   static uint32_t prev[6];
   uint32_t color = p.light ? p.color : 0;
   if (alarm)
     color = strip.ColorHSV(uint16_t(now * 18));
+  gradient = !alarm && !negative && p.light && p.brightness && delta.visible();
   bool refresh = false;
   for (unsigned i = 0; i < 6; i++) {
     bool sign = (negative & (1 << i)) != 0;
-    uint32_t rgb = sign ? p.minus : color;
+    const unsigned led = 5 - i;
+    uint32_t rgb = sign ? p.minus : gradient ? delta.color(color, led) : color;
+    tints[led] = rgb;
     uint32_t level = sign || alarm ? max(40, int(p.brightness)) : p.brightness;
     auto scale = [level](uint32_t c) { return ((c & 255) * level + 127) / 255; };
     uint32_t result = (scale(rgb >> 16) << 16) | (scale(rgb >> 8) << 8) | scale(rgb);
     if (prev[i] != result) {
       prev[i] = result;
-      strip.setPixelColor(5 - i, result);
+      strip.setPixelColor(led, result);
       refresh = true;
     }
   }
@@ -257,7 +324,11 @@ void render() {
     return;
   last = now;
   dailyTick(now);
+  observePressure();
   const auto &p = config.modes[config.active];
+  if (testingTrend && (due(now, previewSince, 6000) || dailySignal || !p.light || !p.brightness ||
+                       !readings[2].valid || net == Portal))
+    testingTrend = false;
   if (net == Portal &&
       (!validTime(time(nullptr)) || (!WiFi.softAPgetStationNum() && (now - networkSince) % 30000 < 6000))) {
     tubes::show(tubes::digits(apCode, 6), -2);
@@ -281,7 +352,7 @@ void render() {
       since = now;
     }
   }
-  int id = manual == Automatic ? screen : manual;
+  int id = testingTrend ? 3 : manual == Automatic ? screen : manual;
   uint8_t negative = 0;
   if (id == Number)
     tubes::show(tubes::digits(number, width), id);
@@ -304,7 +375,10 @@ void render() {
     tubes::clock((tv.tv_sec + offsetMinutes(tv.tv_sec) * 60) % 86400, 1000000 - tv.tv_usec, p.blink);
   } else
     tubes::show({});
-  backlight(p, negative, dailySignal || id == Alarm, now);
+  PressureChange delta = id == 3 && available(3) ? change : PressureChange{};
+  if (testingTrend)
+    delta.signal = due(now, previewSince, 3000) ? -20 : 20;
+  backlight(p, negative, dailySignal || id == Alarm, now, delta);
 }
 
 uint32_t shortTransfers, uiTransfers, uiCached, lastUiMs;
@@ -353,6 +427,13 @@ void displayStatus() {
   d["digits"] = digits;
   d["screen"] = int(frame.screen);
   d["negative"] = frame.negative != 0;
+  if (gradient && frame.screen == 3) {
+    auto colors = d["gradient"].to<JsonArray>();
+    for (auto color : tints)
+      colors.add(color);
+    if (testingTrend)
+      d["preview"] = due(millis(), previewSince, 3000) ? -1 : 1;
+  }
   d["mode"] = control::mode(manual);
   d["paused"] = watch.paused;
   d["running"] = watch.running;
@@ -397,9 +478,11 @@ void status() {
   d["brightness"] = activeProfile.brightness;
   d["color"] = activeProfile.color;
   d["minus"] = activeProfile.minus;
+  d["pressureHours"] = config.pressureHours;
+  d["trendRtc"] = trendRtc;
   d["zone"] = config.zone;
   d["active"] = config.active;
-  d["screen"] = manual == Automatic ? screen : manual;
+  d["screen"] = testingTrend ? 3 : manual == Automatic ? screen : manual;
   d["probe"] = readings[3].valid;
   d["probeState"] = int(room.state);
   d["probeErrors"] = room.errors;
@@ -435,6 +518,13 @@ void status() {
     if (readings[i].valid) {
       o["v"] = readings[i].value;
       o["age"] = readings[i].age(now);
+      if (i == 2 && config.pressureHours) {
+        o["points"] = change.points;
+        o["span"] = change.minutes;
+        o["trend"] = int(change.shape);
+        if (change.shape != PressureChange::Waiting)
+          o["delta"] = change.tenths / 10.f;
+      }
     }
     if (i < 3 && weatherSource[i] > 0) {
       o["ugms"] = weatherSource[i];
@@ -484,13 +574,16 @@ void lighting() {
       !d["active"].is<uint8_t>() || d["active"].as<int>() >= profiles || !d["brightness"].is<uint8_t>() ||
       !d["light"].is<bool>() || !d["minus"].is<uint32_t>() || !d["minus"].as<uint32_t>() ||
       d["minus"].as<uint32_t>() > 0xffffff || !d["color"].is<uint32_t>() ||
-      d["color"].as<uint32_t>() > 0xffffff) {
+      d["color"].as<uint32_t>() > 0xffffff ||
+      (d["pressureHours"].is<JsonVariant>() &&
+       (!d["pressureHours"].is<uint32_t>() || !validPressureHours(d["pressureHours"].as<uint32_t>())))) {
     web.send(400);
     return;
   }
   if (config.active != d["active"].as<int>())
     command(Automatic, 0);
   config.active = d["active"];
+  config.pressureHours = d["pressureHours"] | config.pressureHours;
   auto &p = config.modes[config.active];
   p.light = d["light"];
   p.color = d["color"];
@@ -950,6 +1043,15 @@ bool run(const char *name, const char *value) {
   auto &p = config.modes[config.active];
   unsigned n;
   uint32_t rgb;
+  if (is("trend") && eq("test")) {
+    if (recovery || net == Portal || dailySignal || (manual != Automatic && manual != 3) ||
+        !readings[2].valid || !p.light || !p.brightness)
+      return false;
+    previewSince = millis();
+    testingTrend = true;
+    deferWeather();
+    return true;
+  }
   if (is("mode")) {
     if (eq("auto")) {
       command(Automatic, 0);
@@ -1015,6 +1117,8 @@ bool run(const char *name, const char *value) {
   if (is("profile") && control::number(value, profiles, n) && n) {
     config.active = n - 1;
     command(Automatic, 0);
+  } else if (is("trend") && control::number(value, 12, n) && validPressureHours(n)) {
+    config.pressureHours = n;
   } else if (is("light") && (eq("on") || eq("off") || eq("toggle"))) {
     p.light = eq("toggle") ? !p.light : eq("on");
   } else if (is("brightness") && control::number(value, 255, n)) {
@@ -1044,7 +1148,12 @@ void state(JsonDocument &d) {
   d["profile"] = config.active + 1;
   d["name"] = p.name;
   d["mode"] = mode(manual);
-  d["screen"] = mode(manual == Automatic ? screen : manual);
+  d["screen"] = mode(testingTrend ? 3 : manual == Automatic ? screen : manual);
+  d["pressureHours"] = config.pressureHours;
+  if (readings[2].valid && config.pressureHours && change.shape != PressureChange::Waiting) {
+    d["pressureDelta"] = change.tenths / 10.f;
+    d["pressureTrend"] = int(change.shape);
+  }
   d["light"] = p.light;
   d["brightness"] = p.brightness;
   char hex[8];
@@ -1080,6 +1189,11 @@ void clockSetup() {
   }
   markBoot();
   if (!recovery) {
+    trendRtc = ESP.rtcUserMemoryRead(trendWord, reinterpret_cast<uint32_t *>(&trend), sizeof trend);
+    if (trendRtc)
+      trend.restore(trendCrc);
+    else
+      trend = {};
     tubes::begin();
     strip.begin();
     strip.clear();
@@ -1131,8 +1245,8 @@ void clockLoop() {
   if (loadingUi && due(millis(), uiActivity, 3500))
     loadingUi = false;
   if (!restartPending && !recovery)
-    sourcesTick(net == Online,
-                !loadingUi && (!signalCheck.busy() || due(millis(), signalCheck.started, 15000)));
+    sourcesTick(net == Online, !testingTrend && !loadingUi &&
+                                   (!signalCheck.busy() || due(millis(), signalCheck.started, 15000)));
   if (pendingBoot && millis() > 90000)
     readyBoot();
   static uint32_t sampled;

@@ -22,13 +22,14 @@ template <class Offset> uint32_t wallToUtc(uint32_t wall, Offset offset) {
 
 struct Reading {
   float value = 0;
-  uint32_t received = 0, lag = 0;
+  uint32_t received = 0, lag = 0, measured = 0;
   bool valid = false;
   uint32_t age(uint32_t now) const { return lag + (now - received) / 1000; }
-  void set(float v, uint32_t now, uint32_t secondsOld = 0) {
+  void set(float v, uint32_t now, uint32_t secondsOld = 0, uint32_t at = 0) {
     value = v;
     received = now;
     lag = secondsOld;
+    measured = at;
     valid = true;
   }
   bool fresh(uint32_t now, uint32_t ttl) const { return valid && age(now) < ttl; }
@@ -293,7 +294,7 @@ struct Weather {
       }
       auto &target = st.values[type - 1];
       if (!target.valid || lag < target.lag)
-        target.set(v, now, lag);
+        target.set(v, now, lag, measured);
     }
     ++count;
     return true;

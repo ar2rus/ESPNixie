@@ -87,6 +87,7 @@ struct WeatherOrder {
     return 0;
   }
 };
+inline bool validPressureHours(uint32_t h) { return !h || h == 3 || h == 6 || h == 12; }
 struct Settings {
   uint32_t version = currentVersion;
   char ssid[33]{}, pass[64]{}, admin[49]{}, ota[49]{};
@@ -123,6 +124,8 @@ struct Settings {
   // the extension separately, so a failed extension never loses Wi-Fi or OTA.
   WeatherOrder order;
   uint32_t orderChecksum = 0;
+  // Keep the CRC of the existing weather list valid in both OTA directions.
+  uint32_t pressureHours = 0, trendChecksum = 0;
   void importDurations() {
     for (int i = 0; i < profiles; i++)
       sequences[i].fromLegacy(modes[i]);
@@ -141,6 +144,7 @@ struct Settings {
 static_assert(offsetof(Settings, requiredSensor) == 1704, "v3 EEPROM layout changed");
 static_assert(offsetof(Settings, checksum) == 1708, "v4 EEPROM layout changed");
 static_assert(offsetof(Settings, order) == 1712, "v4 sector prefix");
+static_assert(offsetof(Settings, pressureHours) == 1732, "weather order sector prefix");
 static_assert(sizeof(Settings) <= 4096, "EEPROM sector overflow");
 static_assert(std::is_trivially_copyable<Settings>::value, "Settings must have a stable byte representation");
 
@@ -180,12 +184,22 @@ template <class Digest> bool restoreSettings(Settings &out, const uint8_t *src, 
   out.checksum = version != currentVersion ? 0 : checksum;
   out.order.migrate(out.ugmsMode, out.weather);
   out.orderChecksum = 0;
-  if (version == currentVersion && size >= sizeof(Settings)) {
+  out.pressureHours = out.trendChecksum = 0;
+  if (version == currentVersion && size >= offsetof(Settings, pressureHours)) {
     uint32_t stored;
     memcpy(&stored, src + offsetof(Settings, orderChecksum), sizeof stored);
     if (digest(src, offsetof(Settings, orderChecksum)) == stored) {
       memcpy(&out.order, src + offsetof(Settings, order), sizeof out.order);
       out.orderChecksum = stored;
+      if (size >= sizeof(Settings)) {
+        uint32_t hours;
+        memcpy(&hours, src + offsetof(Settings, pressureHours), sizeof hours);
+        memcpy(&stored, src + offsetof(Settings, trendChecksum), sizeof stored);
+        if (validPressureHours(hours) && digest(src, offsetof(Settings, trendChecksum)) == stored) {
+          out.pressureHours = hours;
+          out.trendChecksum = stored;
+        }
+      }
     }
   }
   return true;
@@ -299,6 +313,11 @@ inline bool settingsJson(JsonDocument &doc, Settings &s, bool write) {
   NUM(radius, 1, 111);
   NUM(limit, 1, 20);
   NUM(poll, 60, 3600);
+  if (write || root["pressureHours"].is<JsonVariant>()) {
+    NUM(pressureHours, 0, 12);
+    if (!validPressureHours(s.pressureHours))
+      return false;
+  }
   NUM(temperatureMode, Nearest, TrimmedMean);
   // A pre-v4 client may omit the field. Keep the current selection on save.
   if (write || root["requiredSensor"].is<JsonVariant>())

@@ -7,6 +7,7 @@
 #include "WebTransfer.h"
 #include "Signal.h"
 #include "HistoryObservation.h"
+#include "PressureTrend.h"
 using namespace std;
 struct Buffer {
   string body;
@@ -266,7 +267,115 @@ void testUgms() {
   assert(!ogms.saved.data[0].stamp && !ogms.readings[0].valid);
 }
 
+void testPressureTrend() {
+  const uint32_t start = 1798394400;
+  using H = PressureHistory;
+  using D = PressureChange;
+  auto curve = [&](initializer_list<float> values) {
+    H h;
+    D result;
+    uint32_t at = start;
+    for (float mm : values) {
+      h.observe(at + 1200, at, 0, 54, mm, 3, result);
+      at += 3600;
+    }
+    return result;
+  };
+  D rise = curve({760, 761, 762, 763}), fall = curve({763, 762, 761, 760});
+  assert(rise.shape == D::Rising && rise.tenths == 30 && rise.signal == 30);
+  assert(fall.shape == D::Falling && fall.tenths == -30 && fall.signal == -30);
+  assert(rise.minutes == 180 && rise.points == 4);
+  D turn = curve({760, 759, 758, 760});
+  assert(turn.shape == D::TurnUp && !turn.tenths && turn.signal == 20);
+  assert(curve({760, 761, 762, 760}).shape == D::TurnDown);
+  assert(curve({760, 761, 762, 762}).shape == D::Level);
+  D flat = curve({760, 760.1f, 760, 760.1f});
+  assert(flat.shape == D::Flat && flat.tenths == 1 && !flat.visible());
+  D warm = curve({760, 759, 758});
+  assert(warm.shape == D::Waiting && warm.points == 3 && !warm.visible());
+  const unsigned base = 0xecffeb;
+  assert(rise.color(base, 5) == 0x10ff42 && fall.color(base, 0) == 0xff1608);
+  // The strongest LED gets 40/60/80/100% of the target hue, then saturates.
+  for (int i = 0; i <= 5; i++) {
+    D step;
+    step.signal = i * 5;
+    unsigned amount = i == 0 ? 0 : i >= 4 ? 100 : 20 * (1 + i);
+    auto scaled = [amount](unsigned channel) { return (channel * amount + 50) / 100; };
+    assert(((step.color(0, 5) >> 8) & 255) == scaled(255));
+    assert(((step.color(0, 0) >> 8) & 255) == (255 * amount + 300) / 600);
+    step.signal *= -1;
+    assert((step.color(0, 0) >> 16) == scaled(255));
+    assert((step.color(0, 5) >> 16) == (255 * amount + 300) / 600);
+  }
+  for (int i = 0; i < 6; ++i) {
+    assert(flat.color(base, i) == base && warm.color(base, i) == base);
+    if (i) {
+      assert((rise.color(base, i) >> 16) < (rise.color(base, i - 1) >> 16));
+      assert((fall.color(base, i) & 255) > (fall.color(base, i - 1) & 255));
+    }
+  }
+  H h;
+  D d;
+  for (unsigned i = 0; i <= 144; ++i) {
+    uint32_t t = start + i * 600;
+    assert(h.observe(t, t, 0, 54, 750 + i * 0.1f, 3, d));
+    assert(!h.observe(t + 300, t, 0, 54, 750 + i * 0.1f, 3, d));
+    if (i >= 18)
+      assert(d.points == 19 && d.tenths == 18 && d.shape == D::Rising);
+  }
+  const uint32_t now = start + 86400;
+  for (unsigned hours : {0, 3, 6, 12}) {
+    assert(!h.observe(now, now, 0, 54, 764.4, hours, d));
+    assert(d.points == (hours ? hours * 6 + 1 : 0));
+    assert(d.tenths == int(hours * 6) && d.minutes == hours * 60);
+  }
+  auto checksum = [](const void *bytes, size_t n) {
+    auto b = static_cast<const uint8_t *>(bytes);
+    uint32_t v = 7;
+    while (n--)
+      v = v * 31 + *b++;
+    return v;
+  };
+  h.checksum = h.digest(checksum);
+  H restored;
+  memcpy(&restored, &h, sizeof h);
+  assert(restored.restore(checksum));
+  restored.observe(now + 60, now, 0, 54, 764.4, 12, d);
+  assert(d.points == 73 && d.shape == D::Rising);
+  restored.mark[1] ^= 1;
+  assert(!restored.restore(checksum));
+  restored.observe(now + 60, now, 0, 54, 764.4, 12, d);
+  assert(d.points == 1 && !d.visible());
+  // An unrelated fallback barometer cannot create a step.
+  h.observe(now + 600, now + 600, H::narodmon, 54, 799, 3, d);
+  assert(d.points == 1 && !d.visible());
+  h.observe(now + 1200, now + 1200, 0, 54, 764.6, 3, d);
+  assert(d.points == 18 && d.shape == D::Rising && d.tenths == 18);
+  h.observe(now + 1800, now + 1800, 0, 45, 751, 3, d);
+  assert(d.points == 1 && !d.visible());
+  h.observe(now + 2100, now + 2200, 0, 45, 751, 3, d);
+  assert(d.points == 0 && !d.visible());
+  for (unsigned channel : {H::mqtt, H::narodmon}) {
+    for (int i = 0; i <= 3; ++i) {
+      uint32_t t = now + channel * 86400 + i * 3600;
+      h.observe(t, t, channel, 42, 760 - i, 3, d);
+    }
+    assert(d.shape == D::Falling && d.points == 4);
+    uint32_t t = now + channel * 86400 + 4 * 3600;
+    h.observe(t, t, channel, 43, 777, 3, d);
+    assert(d.shape == D::Waiting && d.points == 1);
+  }
+  // Missing central observations, backward jumps and long gaps stay neutral.
+  for (int i : {0, 10, 170, 180}) {
+    uint32_t t = start + i * 60;
+    h.observe(t, t, 0, 54, 750 + i * .1f, 3, d);
+  }
+  assert(d.points == 4 && d.minutes == 180 && !d.visible() && d.shape == D::Waiting);
+  h.observe(now, now, 0, 54, 760, 3, d);
+  assert(d.points == 1 && d.shape == D::Waiting);
+}
 int main() {
+  testPressureTrend();
   testUgms();
   testSignalMatch();
   testHttpTransfer();
@@ -469,6 +578,18 @@ int main() {
   assert(d["requiredSensor"] == 1);
   assert(d["ugmsMode"] == 0 && d["ugmsPoll"] == 10);
   assert(d["weatherOrder"].size() == 0);
+  assert(d["pressureHours"].is<unsigned>() && d["pressureHours"] == 0);
+  for (int hours : {3, 12, 0, 6}) {
+    d["pressureHours"] = hours;
+    assert(settingsJson(d, s, false) && s.pressureHours == unsigned(hours));
+  }
+  for (int hours : {-1, 1, 4, 8, 24, 256}) {
+    d["pressureHours"] = hours;
+    Settings candidate = s;
+    assert(!settingsJson(d, candidate, false));
+  }
+  d.remove("pressureHours");
+  assert(settingsJson(d, s, false) && s.pressureHours == 6);
   auto list = d["weatherOrder"].as<JsonArray>();
   list.add(54);
   list.add("narodmon");
@@ -550,10 +671,19 @@ int main() {
   s.order.ids[0] = 45;
   s.order.ids[1] = 54;
   s.orderChecksum = digest(reinterpret_cast<const uint8_t *>(&s), offsetof(Settings, orderChecksum));
+  s.pressureHours = 3;
+  s.trendChecksum = digest(reinterpret_cast<const uint8_t *>(&s), offsetof(Settings, trendChecksum));
   uint8_t stored[sizeof(Settings)];
   memcpy(stored, &s, sizeof s);
   Settings boot;
   assert(restoreSettings(boot, stored, sizeof stored, digest));
+  assert(boot.pressureHours == 3);
+  assert(restoreSettings(boot, stored, 1732, digest));
+  assert(!boot.pressureHours && boot.order.ids[0] == 45);
+  stored[1732] ^= 1;
+  assert(restoreSettings(boot, stored, sizeof stored, digest) && !boot.pressureHours);
+  stored[1732] ^= 1;
+  assert(restoreSettings(boot, stored, sizeof stored, digest) && boot.pressureHours == 3);
   assert(boot.order.ids[0] == 45 && boot.order.ids[1] == 54);
   assert(boot.zone == 14 && boot.pin[0] == 42 && boot.active == 1 && boot.modes[1].light &&
          boot.modes[1].brightness == 255 && boot.modes[1].minus == 0x44ccff &&
