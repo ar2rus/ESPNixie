@@ -50,7 +50,10 @@ struct Sequence {
 };
 static_assert(maxSteps >= 2 * channels, "legacy sequence capacity");
 enum TemperatureMode : uint8_t { Nearest, SecondMinimum, Mean, TrimmedMean };
-constexpr uint32_t firstVersion = 0x45534e01, sequenceVersion = 0x45534e02, currentVersion = 0x45534e03;
+// Narodmon sensor type IDs, with 0 for the original three-type query.
+enum StationFilter : uint8_t { AnyWeatherSensor, RequireTemperature, RequireHumidity, RequirePressure };
+constexpr uint32_t firstVersion = 0x45534e01, sequenceVersion = 0x45534e02, alarmVersion = 0x45534e03,
+                   currentVersion = 0x45534e04;
 struct Settings {
   uint32_t version = currentVersion;
   char ssid[33]{}, pass[64]{}, admin[49]{}, ota[49]{};
@@ -78,6 +81,9 @@ struct Settings {
   alignas(4) bool adminEnabled = false;
   bool alarmEnabled = false;
   uint8_t alarmHour = 7, alarmMinute = 0;
+  // The v3 checksum used to start here. Keep the v3 prefix byte-for-byte.
+  uint8_t requiredSensor = RequireTemperature;
+  uint8_t reserved[3]{};
   uint32_t checksum = 0;
   void importDurations() {
     for (int i = 0; i < profiles; i++)
@@ -94,6 +100,7 @@ struct Settings {
     importDurations();
   }
 };
+static_assert(offsetof(Settings, requiredSensor) == 1704, "v3 EEPROM layout changed");
 static_assert(sizeof(Settings) <= 4096, "EEPROM sector overflow");
 static_assert(std::is_trivially_copyable<Settings>::value, "Settings must have a stable byte representation");
 
@@ -103,10 +110,13 @@ template <class Digest> bool restoreSettings(Settings &out, const uint8_t *src, 
   uint32_t version, checksum;
   memcpy(&version, src, sizeof version);
   const bool legacy = version == firstVersion;
+  if (version < firstVersion || version > currentVersion)
+    return false;
   size_t length = legacy                       ? offsetof(Settings, sequences)
                   : version == sequenceVersion ? offsetof(Settings, adminEnabled)
+                  : version == alarmVersion    ? offsetof(Settings, requiredSensor)
                                                : offsetof(Settings, checksum);
-  if ((!legacy && version != sequenceVersion && version != currentVersion) || size < length + sizeof checksum)
+  if (size < length + sizeof checksum)
     return false;
   memcpy(&checksum, src + length, sizeof checksum);
   if (checksum != digest(src, length))
@@ -115,12 +125,14 @@ template <class Digest> bool restoreSettings(Settings &out, const uint8_t *src, 
   out.version = currentVersion;
   if (legacy)
     out.importDurations();
-  if (version != currentVersion) {
+  if (version < alarmVersion) {
     out.adminEnabled = *out.admin != 0;
     out.alarmEnabled = false;
     out.alarmHour = 7;
     out.alarmMinute = 0;
   }
+  if (version < currentVersion)
+    out.requiredSensor = RequireTemperature;
   out.checksum = version != currentVersion ? 0 : checksum;
   return true;
 }
@@ -234,6 +246,9 @@ inline bool settingsJson(JsonDocument &doc, Settings &s, bool write) {
   NUM(limit, 1, 20);
   NUM(poll, 60, 3600);
   NUM(temperatureMode, Nearest, TrimmedMean);
+  // A pre-v4 client may omit the field. Keep the current selection on save.
+  if (write || root["requiredSensor"].is<JsonVariant>())
+    NUM(requiredSensor, AnyWeatherSensor, RequirePressure);
   NUM(mqtt, 0, 1);
   NUM(controlEnabled, 0, 1);
   NUM(remoteReboot, 0, 1);

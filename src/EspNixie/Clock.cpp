@@ -502,9 +502,9 @@ void save() {
   // Wi-Fi, service credentials and MQTT subscriptions require a clean reconnect.
   bool reboot = memcmp(&config, next.get(), offsetof(Settings, utc)) != 0 ||
                 memcmp(&config.mqtt, &next->mqtt, offsetof(Settings, active) - offsetof(Settings, mqtt)) != 0;
-  bool locationChanged = config.lat != next->lat || config.lon != next->lon ||
-                         config.radius != next->radius || config.limit != next->limit ||
-                         strcmp(config.key, next->key);
+  bool weatherQueryChanged = config.lat != next->lat || config.lon != next->lon ||
+                             config.radius != next->radius || config.limit != next->limit ||
+                             config.requiredSensor != next->requiredSensor || strcmp(config.key, next->key);
   if (!persist(*next)) {
     web.send(500);
     return;
@@ -516,7 +516,7 @@ void save() {
   } else {
     config = *next;
     setTZ(zoneRule());
-    if (locationChanged || !config.weather) {
+    if (weatherQueryChanged || !config.weather) {
       weather.count = weather.sampleCount = 0;
       gotWeather = false;
       clearResponse();

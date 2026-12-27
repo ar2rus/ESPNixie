@@ -167,6 +167,16 @@ inline bool extract(const char *text, const Feed &feed, float &v, uint32_t epoch
   return lag < feed.ttl && jsonNumber(field, v) && tubes::fits(v, feed.decimals);
 }
 
+// Filter stations at the API before the public station limit is applied.
+// Other readings on the returned stations are still useful.
+inline void weatherTypes(JsonArray types, uint8_t requiredSensor) {
+  if (requiredSensor != AnyWeatherSensor)
+    types.add(requiredSensor);
+  else
+    for (int type = RequireTemperature; type <= RequirePressure; ++type)
+      types.add(type);
+}
+
 constexpr uint32_t weatherTtl[3] = {1800, 600, 3600};
 struct Station {
   uint32_t id = 0;

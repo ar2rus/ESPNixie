@@ -1367,6 +1367,7 @@
         }
         markDirty();
       }
+      const stationFilters = ['Любой из трёх', 'Температура', 'Влажность', 'Давление'];
       const rules = ['Ближайшая станция', 'Второй минимум', 'Средняя', 'Средняя без экстремумов'];
       function weatherForm() {
         return (
@@ -1377,10 +1378,12 @@
           num('poll', 'Интервал, с', cfg.poll, 60, 3600) +
           num('radius', 'Радиус, км', cfg.radius, 1, 111) +
           num('limit', 'Станций в запросе (максимум)', cfg.limit, 1, 20) +
-          '<label class="wide">Температура при автоматическом выборе' +
+          '<label>Обязательный датчик на станции' +
+          options('requiredSensor', stationFilters, cfg.requiredSensor ?? 1) +
+          '</label><label>Температура при автоматическом выборе' +
           options('rule', rules, cfg.temperatureMode) +
           '</label></div>' +
-          `<p class="hint">Часы запрашивают публичные станции с температурой, влажностью или давлением. Их может быть меньше, чем на сайте. Доступ к чужим станциям ограничен параметром PubsLimit в разделе «Профиль → Мои приложения» на <a href="https://narodmon.ru/appdoc" target="_blank" rel="noopener noreferrer">Narodmon</a>.</p>
+          `<p class="hint"><a href="https://narodmon.ru/appdoc" target="_blank" rel="noopener noreferrer">Narodmon</a> отбирает станции с выбранным датчиком. Остальные показания этих станций тоже доступны. «Любой из трёх» включает станции хотя бы с одним из этих датчиков. Число станций ограничено лимитом приложения.</p>
           <p class="hint">Средняя учитывает все свежие показания. Без экстремумов исключаем одно минимальное и одно максимальное значение. Если показаний меньше трёх, берём обычную среднюю. Закреплённая станция имеет приоритет.</p></section>
           <section><div class="top"><h2>Станции рядом</h2><button type="button" id="reload">Обновить список</button></div><p class="hint" id="stationSummary"></p>
           <div class="row mapTools"><button type="button" id="locate" aria-pressed="false">Указать мою точку</button><button type="button" id="centerMap">К центру</button><small id="mapHint"></small></div>
@@ -1537,7 +1540,7 @@
         showMap();
         places.innerHTML = stations.length
           ? ''
-          : '<p class="hint">Станций пока нет. После смены точки ждём ближайшего опроса Narodmon.</p>';
+          : '<p class="hint">Станций пока нет. После смены точки или фильтра список обновится при следующем опросе Narodmon.</p>';
         stations.forEach((v, i) => {
           const a = ' type="button" data-place="' + i + '" class="' + (i === sel ? 'active' : '') + '"';
           places.innerHTML +=
@@ -2112,7 +2115,17 @@
           p.steps = steps;
           next.feeds = feeds;
         } else if (page === 2) {
-          for (const k of ['key', 'clearKey', 'weather', 'radius', 'lat', 'lon', 'limit', 'poll'])
+          for (const k of [
+            'key',
+            'clearKey',
+            'weather',
+            'radius',
+            'lat',
+            'lon',
+            'limit',
+            'poll',
+            'requiredSensor',
+          ])
             copy(next, k);
           next.temperatureMode = +$('rule').value;
           next.pin.forEach((_, i) => copy(next.pin, i, 'pin' + i));
@@ -2299,6 +2312,7 @@
             throw Error();
           const c = values.settings;
           c.adminEnabled ??= Boolean(c.admin);
+          c.requiredSensor ??= 1;
           c.alarmEnabled ??= false;
           c.alarmHour ??= 7;
           c.alarmMinute ??= 0;

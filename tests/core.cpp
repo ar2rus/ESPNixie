@@ -328,6 +328,26 @@ int main() {
   strcpy(s.key, "not-a-real-key");
   JsonDocument d;
   assert(settingsJson(d, s, true));
+  assert(d["requiredSensor"] == 1);
+  const char *filters[] = {"[1,2,3]", "[1]", "[2]", "[3]"};
+  for (int type = 0; type <= 3; ++type) {
+    d["requiredSensor"] = type;
+    assert(settingsJson(d, s, false) && s.requiredSensor == type);
+    JsonDocument request;
+    weatherTypes(request.to<JsonArray>(), s.requiredSensor);
+    string types;
+    serializeJson(request, types);
+    assert(types == filters[type]);
+  }
+  d.remove("requiredSensor");
+  assert(settingsJson(d, s, false) && s.requiredSensor == RequirePressure);
+  for (auto invalid : {"-1", "4", "1.5", "null", "true", "\"1\""}) {
+    JsonDocument bad;
+    assert(!deserializeJson(bad, invalid));
+    d["requiredSensor"] = bad;
+    assert(!settingsJson(d, s, false));
+  }
+  d["requiredSensor"] = 2;
   string json;
   serializeJson(d, json);
   assert(json.find("test-only") == string::npos && json.find("not-a-real-key") == string::npos);
@@ -344,6 +364,8 @@ int main() {
   s.zone = 14;
   s.controlEnabled = true;
   s.pin[0] = 42;
+  s.adminEnabled = false;
+  assert(control::schedule(s, "06:42"));
   strcpy(s.base, "home/clock");
   auto digest = [](const uint8_t *in, size_t len) {
     uint32_t sum = 0;
@@ -361,6 +383,21 @@ int main() {
          boot.modes[1].color == 0x120078 && boot.controlEnabled);
   assert(!boot.sequences[1].steps[0].enabled && boot.sequences[1].steps[0].seconds == 99 &&
          boot.sequences[1].steps[0].source == 8);
+  assert(boot.requiredSensor == RequireHumidity);
+  constexpr size_t v3Length = offsetof(Settings, requiredSensor);
+  static_assert(v3Length == 1704, "v3 layout");
+  uint8_t v3[v3Length + 4];
+  memcpy(v3, stored, v3Length);
+  memcpy(v3, &alarmVersion, 4);
+  uint32_t v3Sum = digest(v3, v3Length);
+  memcpy(v3 + v3Length, &v3Sum, 4);
+  assert(restoreSettings(boot, v3, sizeof v3, digest));
+  assert(boot.version == currentVersion && boot.requiredSensor == RequireTemperature);
+  assert(!memcmp(v3 + 4, reinterpret_cast<const uint8_t *>(&boot) + 4, v3Length - 4));
+  assert(!boot.adminEnabled && boot.alarmEnabled && boot.alarmHour == 6 && boot.alarmMinute == 42);
+  assert(!restoreSettings(boot, v3, sizeof v3 - 1, digest));
+  v3[v3Length] ^= 1;
+  assert(!restoreSettings(boot, v3, sizeof v3, digest));
   constexpr size_t v2Length = offsetof(Settings, adminEnabled);
   static_assert(v2Length == 1700, "v2 layout");
   uint8_t previous[v2Length + 4];
@@ -369,6 +406,7 @@ int main() {
   uint32_t previousSum = digest(previous, v2Length);
   memcpy(previous + v2Length, &previousSum, 4);
   assert(restoreSettings(boot, previous, sizeof previous, digest));
+  assert(boot.requiredSensor == RequireTemperature);
   assert(boot.adminEnabled && !boot.alarmEnabled && boot.sequences[1].steps[0].source == 8);
   assert(control::schedule(boot, "23:59") && boot.alarmEnabled && boot.alarmHour == 23 &&
          boot.alarmMinute == 59);
@@ -392,6 +430,7 @@ int main() {
   uint32_t oldSum = digest(old, oldLength);
   memcpy(old + oldLength, &oldSum, 4);
   assert(restoreSettings(boot, old, sizeof old, digest) && boot.version == currentVersion);
+  assert(boot.requiredSensor == RequireTemperature);
   assert(boot.modes[1].light && boot.sequences[1].steps[0].source == 0 &&
          boot.sequences[0].steps[1].seconds == 11);
   old[10] ^= 1;

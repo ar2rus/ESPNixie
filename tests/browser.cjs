@@ -117,6 +117,30 @@ const assert = require('node:assert/strict');
         document.querySelector('#places').textContent.includes('Updated station'),
       );
       assert((await page.locator('#stationSummary').innerText()).includes('10 км'));
+      assert.equal(await page.inputValue('#requiredSensor'), '1');
+      assert.equal(await page.locator('#places button').count(), 4);
+      for (const [sensor, count] of [
+        ['0', 5],
+        ['3', 4],
+        ['2', 3],
+        ['1', 4],
+      ]) {
+        await page.selectOption('#requiredSensor', sensor);
+        await page.click('button.primary');
+        await page.waitForFunction(
+          ([type, n]) =>
+            !working &&
+            demo.settings.requiredSensor === +type &&
+            document.querySelectorAll('#places button').length === n,
+          [sensor, count],
+        );
+        assert.equal(await page.inputValue('#requiredSensor'), sensor);
+        assert.equal(await page.inputValue('#rule'), '1');
+        assert.equal(
+          (await page.getByText('Барометр', { exact: false }).count()) > 0,
+          ['0', '3'].includes(sensor),
+        );
+      }
       const popup = page.waitForEvent('popup');
       await page.locator('#raw').click();
       const raw = await popup;
@@ -246,6 +270,7 @@ const assert = require('node:assert/strict');
         admin: 'sample-admin',
         key: 'fake-key',
       }));
+      delete imported.requiredSensor;
       await page.setInputFiles('#importFile', {
         name: 'sample.local.json',
         mimeType: 'application/json',
@@ -254,6 +279,7 @@ const assert = require('node:assert/strict');
       page.once('dialog', (d) => d.accept());
       await page.click('#restore');
       await page.waitForFunction(() => !working && demo.settings.ssid === 'fixture');
+      assert.equal(await page.evaluate(() => demo.settings.requiredSensor), 1);
       assert.equal(await page.evaluate(() => demo.settings.base), 'home/espnixie-demo');
       assert.deepEqual(errors, []);
       console.log(width, 'px OK');

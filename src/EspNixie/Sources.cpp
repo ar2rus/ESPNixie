@@ -16,6 +16,8 @@ uint32_t headerMs, bodyMs;
 uint32_t lastPoll, pollDuration, pollGap, pollLate, lastGood, pollBytes, invalidMessages, badSubscriptions;
 int httpCode, apiCode, brokerCode;
 bool polled, brokerConnected, gotWeather;
+// Changing the station filter clears the cached response, but not a 429 backoff.
+static bool rateLimited;
 RoomProbe room;
 static Wire16 bus;
 void lineStatus(JsonDocument &d) {
@@ -214,9 +216,7 @@ static void pollWeather() {
     request["radius"] = config.radius;
     request["limit"] = config.limit;
     request["pub"] = 1;
-    JsonArray types = request["types"].to<JsonArray>();
-    for (int type = 1; type <= 3; type++)
-      types.add(type);
+    weatherTypes(request["types"].to<JsonArray>(), config.requiredSensor);
     String body;
     serializeJson(request, body);
     httpCode = http.POST(body);
@@ -271,7 +271,7 @@ void selectWeather(uint32_t now) {
 
 uint32_t pollWaitMs(uint32_t now) {
   uint32_t wait = polled ? config.poll * 1000UL : 10000UL;
-  if (httpCode == 429 || apiCode == 429)
+  if (rateLimited)
     wait = max(uint32_t(900000), wait);
   uint32_t elapsed = now - (polled ? lastPoll : 0);
   return elapsed >= wait ? 0 : wait - elapsed;
@@ -310,6 +310,7 @@ void sourcesTick(bool online, bool allowPoll) {
     uint32_t late = tubes::lateCount();
     tubes::resetPeak();
     pollWeather();
+    rateLimited = httpCode == 429 || apiCode == 429;
     pollDuration = millis() - lastPoll;
     pollGap = tubes::peakUs();
     pollLate = tubes::lateCount() - late;
