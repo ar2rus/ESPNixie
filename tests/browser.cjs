@@ -123,12 +123,13 @@ const assert = require('node:assert/strict');
           online = state.broker,
           enabled = cfg.mqtt;
         try {
-          state.values[4] = {};
           return [
             [true, true],
+            [true, true, 4680],
             [true, false],
             [false, false],
-          ].map(([mqtt, broker]) => {
+          ].map(([mqtt, broker, stale]) => {
+            state.values[4] = stale ? { lastAt: state.epoch - stale } : {};
             cfg.mqtt = mqtt;
             state.broker = broker;
             update();
@@ -142,7 +143,12 @@ const assert = require('node:assert/strict');
           update();
         }
       });
-      assert.deepEqual(noReading, ['Ждём данные MQTT', 'Нет связи с MQTT', 'MQTT выключен']);
+      assert.deepEqual(noReading, [
+        'Ждём данные MQTT',
+        'Нет обновлений 1 ч 18 мин',
+        'Нет связи с MQTT',
+        'MQTT выключен',
+      ]);
       await page.fill('#showNumber', '000123');
       await page.click('#sendNumber');
       await page.waitForFunction(

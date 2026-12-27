@@ -181,10 +181,31 @@ struct MqttSample {
       return false;
     const uint32_t age = at && epoch > at ? epoch - at : 0;
     const uint32_t measured = validTime(epoch) ? epoch - age : 0;
-    if (age >= feed.ttl || (r.valid && r.measured > measured && r.measured <= epoch))
+    if (r.measured > measured && r.measured <= epoch)
+      return false;
+    // Keep the most recent expired packet in RAM for diagnostics and TTL edits.
+    // It must never displace a still-current measurement.
+    if (age >= feed.ttl && r.fresh(now, feed.ttl))
       return false;
     r.set(value, now, age, measured);
-    return true;
+    r.valid = age < feed.ttl;
+    return r.valid;
+  }
+  static void applyLifetime(Reading &r, uint32_t ttl, uint32_t now, uint32_t epoch) {
+    if (r.valid) {
+      r.expire(now, ttl);
+      return;
+    }
+    // Both clocks must agree that a cached reading is fresh. This also guards
+    // against a backwards wall-clock adjustment and a full millis() rollover.
+    if (!validTime(r.measured) || epoch < r.measured)
+      return;
+    const uint32_t age = r.age(now), elapsed = epoch - r.measured;
+    if (elapsed < ttl && age < ttl) {
+      if (elapsed > age)
+        r.lag += elapsed - age;
+      r.valid = true;
+    }
   }
 };
 

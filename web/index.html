@@ -2468,7 +2468,9 @@
                         ? 'MQTT выключен'
                         : !s.broker
                           ? 'Нет связи с MQTT'
-                          : 'Ждём данные MQTT'
+                          : v.lastAt && v.lastAt <= s.epoch
+                            ? 'Нет обновлений ' + age(s.epoch - v.lastAt)
+                            : 'Ждём данные MQTT'
                     : (v.mqtt
                         ? 'MQTT · ' + esc(title(v.mqtt + 3))
                         : v.ugms

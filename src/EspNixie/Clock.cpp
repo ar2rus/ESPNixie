@@ -525,6 +525,8 @@ void status() {
         if (change.shape != PressureChange::Waiting)
           o["delta"] = change.tenths / 10.f;
       }
+    } else if (i >= 4 && readings[i].measured) {
+      o["lastAt"] = readings[i].measured;
     }
     if (i < 3 && weatherSource[i] > 0) {
       o["ugms"] = weatherSource[i];
@@ -623,6 +625,12 @@ void save() {
   } else {
     if (config.pin[2] != next->pin[2])
       pressure = {};
+    for (int i = 0; i < topics; ++i) {
+      if (config.feeds[i].ttl != next->feeds[i].ttl) {
+        MqttSample::applyLifetime(readings[4 + i], next->feeds[i].ttl, millis(), time(nullptr));
+        publishChanges();
+      }
+    }
     config = *next;
     stationsUgms.configure(config);
     setTZ(zoneRule());

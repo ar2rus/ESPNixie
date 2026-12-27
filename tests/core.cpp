@@ -604,6 +604,33 @@ int main() {
   assert(!inbox.receive(sample, result, feed, 200, 0));
   assert(!inbox.sync(result, feed, 1000, sample.at + 3600) && !result.valid);
   assert(!inbox.pending.at);
+  {
+    // A sleeping sensor has only sent an expired retained packet. Revisit
+    // its original timestamp when the user adjusts the lifetime.
+    Reading cached = result;
+    assert(cached.measured == sample.at && cached.age(1000) == 3600);
+    assert(!past.deliver(cached, feed, 1200, sample.at + 3600));
+    assert(!cached.valid && cached.measured == sample.at);
+    MqttSample::applyLifetime(cached, 3700, 101000, sample.at + 3700);
+    assert(!cached.valid);
+    MqttSample::applyLifetime(cached, 4500, 101000, sample.at + 3700);
+    assert(cached.valid && cached.value == 24 && cached.age(101000) == 3700);
+    MqttSample::applyLifetime(cached, 3600, 101000, sample.at + 3700);
+    assert(!cached.valid);
+    MqttSample::applyLifetime(cached, 4500, 101000, sample.at + 4294967);
+    assert(!cached.valid);
+    MqttSample::applyLifetime(cached, 4500, 901000, sample.at + 3600);
+    assert(!cached.valid);
+    MqttSample::applyLifetime(cached, 4500, 120000, 0);
+    assert(!cached.valid);
+    MqttSample::applyLifetime(cached, 4500, 120000, sample.at + 3900);
+    assert(cached.valid && cached.age(120000) == 3900);
+    cached.expire(720000, 4500);
+    assert(!cached.valid);
+    Reading missing;
+    MqttSample::applyLifetime(missing, 4500, 100, sample.at);
+    assert(!missing.valid);
+  }
   assert(sample.parse(R"({"temperature":21})", feed));
   assert(!sample.at && inbox.receive(sample, result, feed, 1000, 0));
   assert(result.valid && !result.measured && result.value == 21);
