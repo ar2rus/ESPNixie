@@ -175,6 +175,9 @@ static void testSignalMatch() {
 }
 void testUgms() {
   using namespace ugms;
+  assert(corrected(101330, 265.35f, 136, 136) == 760.0f);
+  assert(corrected(101330, 265.35f, 136, 106) == 763.0f);
+  assert(corrected(101330, 265.35f, 136, 166) < 760.0f);
   assert(utcStamp("2026-12-27T17:00:00Z") == 1798390800);
   assert(utcStamp("2024-02-29T00:00:00Z") == 1709164800);
   for (const char *v : {"", "2026-02-29T17:00:00Z", "2026-12-27T24:00:00Z", "2026-12-27T17:00:00"})

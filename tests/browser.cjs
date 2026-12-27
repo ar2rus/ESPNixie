@@ -117,6 +117,11 @@ const assert = require('node:assert/strict');
         document.querySelector('#places').textContent.includes('Updated station'),
       );
       assert((await page.locator('#stationSummary').innerText()).includes('10 км'));
+      assert.equal(await page.locator('#narodmon #radar').count(), 1);
+      assert.match(await page.innerText('#nmActive'), /150 с, даже в резерве/);
+      assert(await page.isHidden('#raw'));
+      await page.click('#narodmon #response summary');
+      assert(await page.isVisible('#raw'));
       await page.evaluate(() => {
         state.pressureLookup = true;
         state.values[2] = { station: 42, pressureSource: 'lookup', age: 480, v: 771.4 };
@@ -134,6 +139,18 @@ const assert = require('node:assert/strict');
       assert.equal(await page.locator('#weatherChoice optgroup option').count(), 79);
       assert.equal(await page.locator('#observations .card').count(), 1);
       assert.match(await page.innerText('#observations'), /Самара ОГМС/);
+      assert.match(
+        await page.innerText('#observations'),
+        /Давление на станции\s+760,0 мм рт\. ст\. · \d\d:\d\d\s+Расчёт для часов · 100 м\s+763,6 мм рт\. ст\. \(\+3,6\) ✓/,
+      );
+      assert(await page.isVisible('#raw'));
+      await page.click('#response summary');
+      assert(await page.isHidden('#raw'));
+      const rawStation = await page.evaluate(() =>
+        observations([{ id: 46, values: [{}, {}, { v: 760, at: state.epoch, pa: 101330, raw: true }] }]),
+      );
+      assert.match(rawStation, /Давление без поправки/);
+      assert.equal(rawStation.match(/760,0/g).length, 1);
       const addSource = async (id) => {
         await page.selectOption('#weatherChoice', String(id));
         await page.click('#addWeather');
@@ -154,6 +171,10 @@ const assert = require('node:assert/strict');
       await moveSource(1, 'up');
       await saveSources([45, 54, 'narodmon']);
       assert.equal(await page.evaluate(() => state.values[2].ugms), 45);
+      assert.match(
+        await page.locator('#observations .card').first().innerText(),
+        /Расчёт для часов · 120 м\s+.*\(−/,
+      );
       assert.equal(await page.evaluate(() => state.values[1].ugms), 54);
       assert.equal(await page.inputValue('#ugmsHeight'), '120');
       assert.equal(await page.inputValue('#ugmsPoll'), '15');
@@ -168,7 +189,9 @@ const assert = require('node:assert/strict');
       assert.match(await page.innerText('#observations'), /Богатое/);
       await moveSource(1, 'remove');
       await moveSource(0, 'remove');
+      assert.match(await page.innerText('#nmActive'), /прекратится после сохранения/);
       await saveSources([46]);
+      assert.equal(await page.innerText('#nmActive'), 'Опрос выключен');
       assert.equal(await page.evaluate(() => state.values[2].ugms), 46);
       await addSource('mqtt');
       await page.selectOption('#wxFeed2', '1');
@@ -206,6 +229,7 @@ const assert = require('node:assert/strict');
           ['0', '3'].includes(sensor),
         );
       }
+      if (await page.isHidden('#raw')) await page.click('#response summary');
       const popup = page.waitForEvent('popup');
       await page.locator('#raw').click();
       const raw = await popup;

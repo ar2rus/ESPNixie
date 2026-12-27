@@ -15,4 +15,12 @@ assert.ok(!html.includes('src="https:'));
 const model = vm.runInContext('zones', scope);
 assert.equal(model.length, 20);
 assert.equal(model[4], 'Самара');
+const card = vm.runInContext(
+  `cfg = { ugmsHeight: 106 };
+   state = { utc: 240, epoch: 1798394400, values: [{}, {}, {ugms: 54}] };
+   observations([{id: 54, values: [{}, {}, {pa: 101330, at: 1798394400, v: 763}]}])`,
+  scope,
+);
+assert.match(card, /Давление на станции<\/dt><dd>760,0 мм рт\. ст\. · 22:00<\/dd>/);
+assert.match(card, /Расчёт для часов · 106 м<\/dt><dd>763,0 мм рт\. ст\. \(\+3,0\) ✓<\/dd>/);
 console.log('UI tests passed');
