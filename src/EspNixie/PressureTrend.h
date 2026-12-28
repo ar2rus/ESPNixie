@@ -5,20 +5,43 @@
 #include <math.h>
 
 struct PressureChange {
+  // Magnitudes in tenths of mmHg. Keep the scale with the computed signal
+  // so a settings change never reinterprets an old window while rendering.
+  struct Scale {
+    uint8_t onset, full;
+  };
+  static constexpr Scale scaleFor(unsigned hours) {
+    return hours == 12 ? Scale{17, 70} : hours == 6 ? Scale{9, 38} : Scale{5, 20};
+  }
+
   // Net change is independent of the current direction. A V-shaped
   // curve can have a net change of zero and a positive final slope.
   int16_t tenths = 0, signal = 0;
   uint16_t minutes = 0;
   uint8_t points = 0;
   enum Shape : uint8_t { Waiting, Flat, Rising, Falling, TurnUp, TurnDown, Level } shape = Waiting;
-  bool visible() const { return abs(int(signal)) >= 5; }
+  Scale scale = scaleFor(3);
+  bool visible() const { return abs(int(signal)) >= scale.onset; }
 
-  // LED 0 is the leftmost tube. Strength grows with the change, up to 2 mm.
+  void direction(int slope, bool turn) {
+    signal = abs(slope) >= scale.onset ? slope : 0;
+    if (!signal)
+      shape = Flat;
+    else if (turn)
+      shape = signal > 0 ? TurnUp : TurnDown;
+    else
+      shape = signal > 0 ? Rising : Falling;
+  }
+
+  // LED 0 is the leftmost tube. Blend 40% at onset, then ramp to 100%.
   uint32_t color(uint32_t background, unsigned led) const {
     if (!visible())
       return background;
     const unsigned magnitude = abs(int(signal));
-    const unsigned strength = magnitude >= 20 ? 100 : 40 + (magnitude - 5) * 4;
+    const unsigned range = scale.full - scale.onset;
+    const unsigned strength = magnitude >= scale.full
+                                  ? 100
+                                  : 40 + ((magnitude - scale.onset) * 60 + range / 2) / range;
     const unsigned weight = (signal > 0 ? led + 1 : 6 - led) * strength;
     const uint32_t target = signal > 0 ? 0x10ff42 : 0xff1608;
     auto mix = [&](unsigned shift) {
@@ -65,10 +88,10 @@ struct PressureHistory {
       xx += t * t;
       xy += t * d;
     }
-    int change() const {
+    float change() const {
       if (n < 2 || last - first < 20)
         return 0;
-      return lroundf((xy * n - x * y) * (last - first) / ((xx * n - x * x) * 10));
+      return (xy * n - x * y) * (last - first) / ((xx * n - x * x) * 10);
     }
   };
 
@@ -76,6 +99,7 @@ struct PressureHistory {
     PressureChange out;
     if (hours != 3 && hours != 6 && hours != 12)
       return out;
+    out.scale = PressureChange::scaleFor(hours);
     Fit total, early, recent;
     total.add(0, 0);
     recent.add(0, 0);
@@ -102,20 +126,20 @@ struct PressureHistory {
     if (total.last < window - 10 || gap > 75 || total.n < 4)
       return out;
     out.tenths = (difference + (difference < 0 ? -5 : 5)) / 10;
-    const int overall = total.change(), start = early.change(), end = recent.change();
-    const bool turn = (start >= 5 && end <= -5) || (start <= -5 && end >= 5);
+    const float firstDelta = early.change(), lastDelta = recent.change();
+    const int overall = lroundf(total.change()), start = lroundf(firstDelta), end = lroundf(lastDelta);
+    // Test a plateau before rounding. A uniform 0.7 mm change splits into
+    // 0.467 and 0.233 mm, which would otherwise look like 0.5 followed by 0.2.
+    constexpr int movement = 5, steady = 2;
+    const bool turn = (start >= movement && end <= -movement) || (start <= -movement && end >= movement);
     if (turn) {
-      out.shape = end > 0 ? PressureChange::TurnUp : PressureChange::TurnDown;
-      out.signal = end;
-    } else if (abs(start) >= 5 && abs(end) <= 2 && recent.last >= split - 15) {
+      out.direction(end, true);
+    } else if (fabsf(firstDelta) >= movement && fabsf(lastDelta) <= steady && recent.last >= split - 15) {
       out.shape = PressureChange::Level;
     } else {
-      int slope = abs(end) >= 5 && abs(start) < 5 ? end : overall;
-      if (abs(slope) >= 5 && ((slope > 0 && difference > 0) || (slope < 0 && difference < 0))) {
-        out.signal = slope;
-        out.shape = slope > 0 ? PressureChange::Rising : PressureChange::Falling;
-      } else
-        out.shape = PressureChange::Flat;
+      const int slope = abs(end) >= movement && abs(start) < movement ? end : overall;
+      const bool aligned = (slope > 0 && difference > 0) || (slope < 0 && difference < 0);
+      out.direction(aligned ? slope : 0, false);
     }
     return out;
   }

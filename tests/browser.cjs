@@ -63,6 +63,19 @@ const assert = require('node:assert/strict');
       assert.equal(await page.inputValue('#pressureHours'), '3');
       assert.match(await page.innerText('#values'), /Рост[\s\S]*\+1,6 мм за 3 ч/);
       assert.doesNotMatch(await page.innerText('#values'), /Собираем|замер/);
+      for (const [hours, onset, full] of [[3, 5, 20], [6, 9, 38], [12, 17, 70]]) {
+        const colors = await page.evaluate(([h, low, high]) => {
+          const sample = (v) => gradientColors(0, v / 10, h);
+          return [
+            !sample(low - 1) && !sample(1 - low),
+            (sample(low)[5] >> 8) & 255,
+            sample(-low)[0] >> 16,
+            sample(high)[5],
+            sample(-high)[0],
+          ];
+        }, [hours, onset, full]);
+        assert.deepEqual(colors, [true, 102, 102, 0x10ff42, 0xff1608]);
+      }
       for (const [hours, expected] of [
         [6, /Падение[\s\S]*-1,3 мм за 6 ч/],
         [12, /Стабильно[\s\S]*\+0,2 мм за 12 ч/],
@@ -73,6 +86,17 @@ const assert = require('node:assert/strict');
         await page.waitForFunction((h) => demo.settings.pressureHours === h, hours);
         await page.evaluate(() => refresh());
         assert.equal(await page.isVisible('#gradientTest'), !!hours);
+        if (hours > 3) {
+          assert.deepEqual(await page.evaluate(() => {
+            const until = previewUntil;
+            previewUntil = Date.now() + 5500;
+            const green = display().gradient[5];
+            previewUntil = Date.now() + 2500;
+            const red = display().gradient[0];
+            previewUntil = until;
+            return [green, red];
+          }), [0x10ff42, 0xff1608]);
+        }
         if (expected) assert.match(await page.innerText('#values'), expected);
         else assert.doesNotMatch(await page.innerText('#values'), /мм за|замер/);
       }

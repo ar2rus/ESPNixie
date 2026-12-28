@@ -314,6 +314,59 @@ void testPressureTrend() {
       assert((fall.color(base, i) & 255) > (fall.color(base, i - 1) & 255));
     }
   }
+  // Exercise the real history path, including tenths rounding, for both signs.
+  auto checkScale = [&](unsigned hours, int onset, int full) {
+    for (int sign : {-1, 1}) {
+      int previous = 0;
+      for (int magnitude = 0; magnitude <= full + 1; ++magnitude) {
+        H history;
+        D result;
+        for (unsigned i = 0; i <= hours * 6; ++i) {
+          const uint32_t t = start + i * 600;
+          float mm = 760.f + sign * magnitude * (float(i) / (hours * 60));
+          history.observe(t, t, 0, 54, mm, hours, result);
+        }
+        assert(result.tenths == sign * magnitude && result.minutes == hours * 60);
+        assert(result.visible() == (magnitude >= onset));
+        if (magnitude < onset) {
+          assert(result.shape == D::Flat || result.shape == D::Level);
+          assert(result.color(base, 0) == base && result.color(base, 5) == base);
+          continue;
+        }
+        assert(result.signal == sign * magnitude);
+        assert(result.shape == (sign > 0 ? D::Rising : D::Falling));
+        const int endpoint = sign > 0 ? 5 : 0;
+        const unsigned shift = sign > 0 ? 8 : 16;
+        const int channel = (result.color(0, endpoint) >> shift) & 255;
+        const int percent = min(100, 40 + int(lround(60. * (magnitude - onset) / (full - onset))));
+        assert(channel == (255 * percent + 50) / 100);
+        assert(magnitude > full ? channel == previous : channel > previous);
+        assert((channel == 255) == (magnitude >= full));
+        previous = channel;
+      }
+    }
+    // At a reversal, apply the selected scale to the final leg, not the net delta.
+    for (int bounce : {onset - 1, onset}) {
+      H history;
+      D result;
+      for (unsigned i = 0; i <= hours * 6; ++i) {
+        const uint32_t t = start + i * 600;
+        const unsigned split = hours * 4;
+        float mm = i <= split ? 763.f - 3.f * i / split : 760.f + bounce * ((i - split) / (20.f * hours));
+        history.observe(t, t, 0, 54, mm, hours, result);
+      }
+      assert(result.tenths < 0);
+      if (bounce == onset)
+        assert(result.shape == D::TurnUp && result.signal == bounce);
+      else if (hours > 3)
+        assert(result.shape == D::Flat && !result.visible());
+      else
+        assert(result.shape == D::Falling && result.signal < 0); // too small to qualify as a reversal
+    }
+  };
+  checkScale(3, 5, 20);
+  checkScale(6, 9, 38);
+  checkScale(12, 17, 70);
   H h;
   D d;
   for (unsigned i = 0; i <= 144; ++i) {

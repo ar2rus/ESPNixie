@@ -64,8 +64,11 @@ filterStations();
 document.addEventListener('click',e=>{if(e.target.id==='raw')e.target.href=rawDemo},true);
 let live={mode:'auto',running:false,paused:false},since=0,held=0,countdown=0,previewUntil=0;
 const demoChange=h=>({3:1.6,6:-1.3,12:0.2})[h];
-function gradientColors(base,delta){
- const strength=Math.min(100,40+(Math.round(Math.abs(delta)*10)-5)*4);
+const gradientScale=h=>({6:[9,38],12:[17,70]})[h]||[5,20];
+function gradientColors(base,delta,hours){
+ const [onset,full]=gradientScale(hours),magnitude=Math.round(Math.abs(delta)*10);
+ if(!(magnitude>=onset))return undefined;
+ const strength=Math.min(100,40+Math.round((magnitude-onset)*60/(full-onset)));
  const target=delta>0?0x10ff42:0xff1608;
  return Array.from({length:6},(_,i)=>{
    const w=(delta>0?i+1:6-i)*strength;
@@ -87,8 +90,8 @@ function display(){
  const profile=c.modes[c.active],remaining=previewUntil-Date.now();
  const preview=remaining>0 && profile.light && profile.brightness && s.values[2].v!=null ? (remaining>3000?1:-1) : 0;
  if(preview)screen=3;
- const delta=preview?preview*2:demoChange(c.pressureHours);
- const gradient=screen===3&&profile.light&&profile.brightness&&Math.abs(delta)>=0.5?gradientColors(profile.color,delta):undefined;
+ const delta=preview?preview*gradientScale(c.pressureHours)[1]/10:demoChange(c.pressureHours);
+ const gradient=screen===3&&profile.light&&profile.brightness?gradientColors(profile.color,delta,c.pressureHours):undefined;
  const hms=n=>new Date(n).toISOString().slice(11,19).replaceAll(':','');
  let digits=hms((initialEpoch+s.utc*60)*1000+Date.now()-began),dots=42,negative=false;
  if(screen>0&&screen<=8){

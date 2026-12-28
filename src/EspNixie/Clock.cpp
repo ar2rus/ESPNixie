@@ -377,7 +377,7 @@ void render() {
     tubes::show({});
   PressureChange delta = id == 3 && available(3) ? change : PressureChange{};
   if (testingTrend)
-    delta.signal = due(now, previewSince, 3000) ? -20 : 20;
+    delta.signal = due(now, previewSince, 3000) ? -delta.scale.full : delta.scale.full;
   backlight(p, negative, dailySignal || id == Alarm, now, delta);
 }
 
