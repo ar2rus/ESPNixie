@@ -4,6 +4,8 @@
 #include "RoomProbe.h"
 #include "Ugms.h"
 #include "Control.h"
+#include "Connection.h"
+#include "DisplayTiming.h"
 #include "WebTransfer.h"
 #include "Signal.h"
 #include "HistoryObservation.h"
@@ -427,7 +429,84 @@ void testPressureTrend() {
   h.observe(now, now, 0, 54, 760, 3, d);
   assert(d.points == 1 && d.shape == D::Waiting);
 }
+void testConnection() {
+  using C = Connection;
+  C setup;
+  setup.begin(0, false);
+  assert(setup.state == C::Portal && setup.showCode(false) && !setup.showCode(true));
+  assert(setup.tick(3600000, false, false) == C::None);
+  assert(setup.tick(3600001, true, false) == C::None && setup.state == C::Portal);
+
+  // Start close to the millis() rollover and keep the router unavailable.
+  C wifi;
+  const uint32_t boot = UINT32_MAX - 45000;
+  wifi.begin(boot, true);
+  assert(!wifi.showCode(false));
+  assert(wifi.tick(boot + 29999, false, false) == C::None);
+  assert(wifi.tick(boot + 30000, false, false) == C::Retry);
+  assert(wifi.tick(boot + 59999, false, false) == C::None);
+  assert(wifi.tick(boot + 60000, false, false) == C::OpenPortal && wifi.showCode(false));
+  assert(wifi.tick(boot + 60001, false, false) == C::Retry && wifi.state == C::Portal);
+  assert(wifi.tick(boot + 90001, false, true) == C::None);
+  assert(wifi.tick(boot + 91000, true, true) == C::None && wifi.state == C::Portal);
+  assert(wifi.tick(boot + 91001, true, false) == C::Arrived && !wifi.showCode(false));
+  assert(!wifi.drops && !wifi.lastGap);
+
+  // Reproduce an hour-long outage after a successful connection. No code,
+  // including when the first connection dropped before NTP was available.
+  uint32_t loss = UINT32_MAX - 1234;
+  assert(wifi.tick(loss, false, false) == C::Lost);
+  for (uint32_t t = 1000; t <= 3600000; t += 1000) {
+    assert(wifi.tick(loss + t, false, false) == (t % 30000 == 0 ? C::Retry : C::None));
+    assert(wifi.state == C::Joining && !wifi.showCode(false) && !wifi.showCode(true));
+  }
+  assert(wifi.tick(loss + 3600001, true, false) == C::Arrived && wifi.drops == 1);
+  assert(wifi.lastGap == 3600001);
+  assert(wifi.tick(loss + 3600010, true, false) == C::None);
+  assert(wifi.tick(loss + 3600020, false, false) == C::Lost);
+  assert(wifi.tick(loss + 3600520, true, false) == C::Arrived && wifi.drops == 2);
+  assert(wifi.lastGap == 500);
+  C edge;
+  edge.begin(0, true);
+  assert(edge.tick(60000, true, false) == C::Arrived && edge.state == C::Online);
+}
+void testDisplayTiming() {
+  StripRefresh strip;
+  const uint32_t start = UINT32_MAX - 55;
+  assert(strip.ready(start, true) && strip.repeat);
+  assert(!strip.ready(start + 50, false));
+  assert(strip.ready(start + 100, false) && !strip.repeat);
+  assert(!strip.ready(start + 1099, false));
+  assert(strip.ready(start + 1100, false));
+  assert(strip.ready(start + 1101, true) && strip.ready(start + 1102, true));
+
+  Sequence seq{4, {{0, 7, true}, {1, 3, true}, {0, 7, true}, {3, 3, true}}};
+  assert(!pollOnStep(seq, 0, 0) && pollOnStep(seq, 0, 100));
+  assert(!pollOnStep(seq, 1, 2500) && !pollOnStep(seq, 3, 2950));
+  seq.steps[0].enabled = false;
+  assert(!pollOnStep(seq, 3, 250));
+  seq.steps[2].enabled = false;
+  assert(pollOnStep(seq, -1, 0)); // All data screens still waiting for the first poll.
+  assert(pollOnStep(seq, 3, 250));
+  seq.steps[0].enabled = true;
+  seq.steps[3].seconds = 120;
+  assert(pollOnStep(seq, 3, 30000));
+
+  GradientTiming hold;
+  hold.update(start, true);
+  hold.update(start + 1500, true);
+  hold.update(start + 3000, false);
+  assert(hold.longest == 3000);
+  hold.update(start + 4000, true);
+  hold.update(start + 5000, false);
+  assert(hold.longest == 3000);
+  hold.update(start + 6000, true);
+  hold.update(start + 15900, false);
+  assert(hold.longest == 9900);
+}
 int main() {
+  testConnection();
+  testDisplayTiming();
   testPressureTrend();
   testUgms();
   testSignalMatch();

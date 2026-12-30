@@ -9,6 +9,8 @@
 #include <sys/time.h>
 #include <TZ.h>
 #include "Clock.h"
+#include "Connection.h"
+#include "DisplayTiming.h"
 #include "WebTransfer.h"
 #include "Signal.h"
 extern "C" {
@@ -32,13 +34,18 @@ ESP8266WebServer web(80);
 DNSServer dnsServer;
 Adafruit_NeoPixel strip(6, 5, NEO_GRB + NEO_KHZ800);
 HistoryObservation history;
-enum Network { Joining, Online, Portal };
-Network net = Joining;
-uint32_t networkSince, apCode, saveAt;
+Connection wifi;
+WiFiEventHandler disconnectEvent;
+uint8_t lastDisconnect;
+uint32_t apCode, saveAt;
 char apName[24];
 bool restartPending, otaRunning, recovery, pendingBoot;
 // Keep the eboot command area (RTC words 0..31) untouched.
 constexpr uint32_t bootWord = 96, bootMagic = 0x45534b00;
+constexpr uint32_t requestWord = bootWord + 1;
+static_assert(requestWord < 128, "RTC request marker out of range");
+uint32_t resetDuring;
+int8_t pollScreen = -1;
 constexpr uint32_t trendWord = 32;
 PressureHistory trend;
 static_assert(WeatherOrder::maxSites == PressureHistory::narodmon, "Overlapping pressure sources");
@@ -99,6 +106,10 @@ void observePressure() {
   }
 }
 void markBoot() {
+  const int reason = ESP.getResetInfoPtr()->reason;
+  if (reason == REASON_WDT_RST || reason == REASON_SOFT_WDT_RST || reason == REASON_EXCEPTION_RST)
+    ESP.rtcUserMemoryRead(requestWord, &resetDuring, sizeof resetDuring);
+  markRequest(Request::Idle);
   uint32_t previous = 0;
   ESP.rtcUserMemoryRead(bootWord, &previous, sizeof previous);
   if ((previous & 0xffffff00) != bootMagic)
@@ -183,26 +194,20 @@ bool flushState() {
   return !saveFailed;
 }
 void startPortal() {
-  WiFi.disconnect();
-  WiFi.mode(WIFI_AP);
+  if (!wifi.configured)
+    WiFi.mode(WIFI_AP);
   apCode = 100000 + os_random() % 900000;
   char password[10];
   snprintf(password, sizeof password, "NX%06u", apCode);
   snprintf(apName, sizeof apName, "ESPNixie-%06X", ESP.getChipId());
   WiFi.softAP(apName, password);
   dnsServer.start(53, "*", WiFi.softAPIP());
-  net = Portal;
-  networkSince = millis();
 }
-void join() {
-  if (!*config.ssid) {
-    startPortal();
-    return;
-  }
-  dnsServer.stop();
-  WiFi.softAPdisconnect(true);
+bool join() {
+  if (!*config.ssid)
+    return false;
   WiFi.mode(WIFI_STA);
-  WiFi.disconnect();
+  WiFi.setAutoReconnect(true);
   WiFi.hostname("esp-nixie");
   if (config.dhcp)
     WiFi.config(0U, 0U, 0U);
@@ -212,37 +217,44 @@ void join() {
     gw.fromString(config.gateway);
     mask.fromString(config.mask);
     dns.fromString(config.dns);
-    if (!WiFi.config(ip, gw, mask, dns)) {
-      startPortal();
-      return;
-    }
+    if (!WiFi.config(ip, gw, mask, dns))
+      return false;
   }
   WiFi.begin(config.ssid, config.pass);
-  net = Joining;
-  networkSince = millis();
+  return true;
 }
 void networkTick() {
-  const uint32_t now = millis();
-  if (net == Portal) {
+  bool portal = wifi.state == Connection::Portal;
+  if (portal)
     dnsServer.processNextRequest();
-    if (*config.ssid && !restartPending && due(now, networkSince, 900000))
-      join();
-  } else if (net == Joining) {
-    if (WiFi.status() == WL_CONNECTED) {
-      net = Online;
+  if (restartPending)
+    return;
+  switch (wifi.tick(millis(), WiFi.status() == WL_CONNECTED, portal && WiFi.softAPgetStationNum())) {
+    case Connection::OpenPortal:
+      startPortal();
+      break;
+    case Connection::Arrived:
+      if (portal) {
+        dnsServer.stop();
+        WiFi.enableAP(false);
+      }
       configTime(zoneRule(), config.ntp, "time.google.com", "time.cloudflare.com");
       if (*config.ota) {
         ArduinoOTA.begin();
         otaRunning = true;
       }
-    } else if (due(now, networkSince, 60000))
-      startPortal();
-  } else if (WiFi.status() != WL_CONNECTED) {
-    if (otaRunning) {
-      ArduinoOTA.end();
-      otaRunning = false;
-    }
-    join();
+      break;
+    case Connection::Lost:
+      if (otaRunning) {
+        ArduinoOTA.end();
+        otaRunning = false;
+      }
+      break;
+    case Connection::Retry:
+      WiFi.reconnect();
+      break;
+    case Connection::None:
+      break;
   }
 }
 
@@ -262,7 +274,9 @@ enum Action { Automatic = -1, Number = channels + 1, Alarm, Stopwatch, Countdown
 int manual = Automatic, screen = 0, cursor = -1;
 uint32_t since, manualSince, duration, number;
 uint32_t previewSince, tints[6];
-bool testingTrend, gradient;
+bool testingTrend, gradient, pollWindow;
+StripRefresh stripRefresh;
+GradientTiming gradientTiming;
 uint8_t width;
 void command(int what, uint32_t ms) {
   testingTrend = false;
@@ -284,6 +298,7 @@ void backlight(const Profile &p, uint8_t negative, bool alarm, uint32_t now, Pre
   if (alarm)
     color = strip.ColorHSV(uint16_t(now * 18));
   gradient = !alarm && !negative && p.light && p.brightness && delta.visible();
+  gradientTiming.update(now, gradient && manual == Automatic && !testingTrend);
   bool refresh = false;
   for (unsigned i = 0; i < 6; i++) {
     bool sign = (negative & (1 << i)) != 0;
@@ -299,9 +314,8 @@ void backlight(const Profile &p, uint8_t negative, bool alarm, uint32_t now, Pre
       refresh = true;
     }
   }
-  if (!refresh)
-    return;
-  strip.show();
+  if (stripRefresh.ready(now, refresh))
+    strip.show();
 }
 bool dailySignal;
 uint32_t signalSince;
@@ -327,10 +341,11 @@ void render() {
   observePressure();
   const auto &p = config.modes[config.active];
   if (testingTrend && (due(now, previewSince, 6000) || dailySignal || !p.light || !p.brightness ||
-                       !readings[2].valid || net == Portal))
+                       !readings[2].valid || wifi.state == Connection::Portal))
     testingTrend = false;
-  if (net == Portal &&
-      (!validTime(time(nullptr)) || (!WiFi.softAPgetStationNum() && (now - networkSince) % 30000 < 6000))) {
+  bool clockOK = validTime(time(nullptr));
+  if (wifi.showCode(clockOK)) {
+    pollWindow = false;
     tubes::show(tubes::digits(apCode, 6), -2);
     backlight(p, false, false, now);
     return;
@@ -341,7 +356,6 @@ void render() {
     else
       command(Automatic, 0);
   }
-  bool clockOK = validTime(time(nullptr));
   auto available = [clockOK](int id) { return id ? readings[id - 1].valid : clockOK; };
   if (manual == Automatic) {
     const Sequence &seq = config.sequences[config.active];
@@ -351,7 +365,9 @@ void render() {
       screen = cursor < 0 ? 0 : seq.steps[cursor].source;
       since = now;
     }
-  }
+    pollWindow = pollOnStep(seq, cursor, now - since);
+  } else
+    pollWindow = !duration || (manual == Countdown && duration - (now - manualSince) > 30000);
   int id = testingTrend ? 3 : manual == Automatic ? screen : manual;
   uint8_t negative = 0;
   if (id == Number)
@@ -448,8 +464,14 @@ void status() {
   JsonDocument d;
   d["recovery"] = recovery;
   d["resetReason"] = ESP.getResetReason();
-  d["network"] = net == Portal ? "ap" : net == Online ? "online" : "joining";
-  d["ip"] = (net == Portal ? WiFi.softAPIP() : WiFi.localIP()).toString();
+  if (resetDuring == uint32_t(Request::Ugms) || resetDuring == uint32_t(Request::Narodmon))
+    d["resetDuring"] = resetDuring == uint32_t(Request::Ugms) ? "UGMS" : "Narodmon";
+  const bool portal = wifi.state == Connection::Portal;
+  d["network"] = portal ? "ap" : wifi.state == Connection::Online ? "online" : "joining";
+  d["ip"] = (portal ? WiFi.softAPIP() : WiFi.localIP()).toString();
+  d["wifiDrops"] = wifi.drops;
+  d["wifiGap"] = wifi.lastGap / 1000;
+  d["wifiReason"] = lastDisconnect;
   d["rssi"] = WiFi.RSSI();
   d["channel"] = WiFi.channel();
   d["uiTransfers"] = uiTransfers;
@@ -471,6 +493,10 @@ void status() {
   d["otaSpace"] = ESP.getFreeSketchSpace();
   d["peak"] = tubes::peakUs();
   d["late"] = tubes::lateCount();
+  d["spiTimeouts"] = tubes::timeoutCount();
+  d["gradientHold"] = gradientTiming.longest;
+  if (pollScreen >= 0)
+    d["pollScreen"] = int(pollScreen);
   d["dirty"] = dirty;
   d["saveError"] = saveFailed;
   const auto &activeProfile = config.modes[config.active];
@@ -509,7 +535,7 @@ void status() {
   d["pressureLookup"] = pressureLookup;
   d["pressureNext"] = pressure.shouldSearch(weather, config, now, pressureLookup);
   d["weatherAt"] = gotWeather ? lastGood : 0;
-  if (config.weather && net == Online && validTime(time(nullptr)))
+  if (config.weather && wifi.state == Connection::Online && validTime(time(nullptr)))
     d["pollIn"] = (pollWaitMs(now) + 999) / 1000;
   ugmsStatus(d, now);
   auto list = d["values"].to<JsonArray>();
@@ -827,7 +853,7 @@ void signalTick() {
   auto &s = signalCheck;
   if (s.stage != SignalCheck::Queued || !due(millis(), s.started, 250))
     return;
-  if (net != Online || WiFi.status() != WL_CONNECTED || restartPending || recovery) {
+  if (wifi.state != Connection::Online || WiFi.status() != WL_CONNECTED || restartPending || recovery) {
     s.stage = SignalCheck::Failed;
     return;
   }
@@ -868,7 +894,7 @@ void signalReport() {
 
 void measureSignal() {
   auto &s = signalCheck;
-  if (restartPending || recovery || net != Online || WiFi.status() != WL_CONNECTED ||
+  if (restartPending || recovery || wifi.state != Connection::Online || WiFi.status() != WL_CONNECTED ||
       ESP.getFreeHeap() < 17000) {
     web.send(503);
     return;
@@ -903,7 +929,7 @@ void handleWeb() {
   const bool index = uri == "/" && web.method() == HTTP_GET;
   if (!index)
     web.sendHeader("Cache-Control", "no-store");
-  if (net == Portal && uri != "/" && !uri.startsWith("/api/")) {
+  if (wifi.state == Connection::Portal && uri != "/" && !uri.startsWith("/api/")) {
     web.sendHeader("Location", "http://192.168.4.1/");
     web.send(302);
     return;
@@ -1050,7 +1076,7 @@ bool run(const char *name, const char *value) {
   unsigned n;
   uint32_t rgb;
   if (is("trend") && eq("test")) {
-    if (recovery || net == Portal || dailySignal || (manual != Automatic && manual != 3) ||
+    if (recovery || wifi.state == Connection::Portal || dailySignal || (manual != Automatic && manual != 3) ||
         !readings[2].valid || !p.light || !p.brightness)
       return false;
     previewSince = millis();
@@ -1185,6 +1211,13 @@ void state(JsonDocument &d) {
   }
 }
 } // namespace control
+void markRequest(Request request) {
+  if (request != Request::Idle)
+    pollScreen = tubes::snapshot().screen;
+  // RTC RAM survives a watchdog reset without writing to flash.
+  uint32_t marker = uint32_t(request);
+  ESP.rtcUserMemoryWrite(requestWord, &marker, sizeof marker);
+}
 void clockSetup() {
   WiFi.persistent(false);
   if (!loadSector(EEPROM) && ESP.getFlashChipRealSize() > 1048576) {
@@ -1214,7 +1247,14 @@ void clockSetup() {
       timeSource = "ntp";
     }
   });
-  join();
+  disconnectEvent = WiFi.onStationModeDisconnected([](const WiFiEventStationModeDisconnected &event) {
+    if (wifi.state == Connection::Online)
+      lastDisconnect = event.reason;
+  });
+  const bool joined = join();
+  wifi.begin(millis(), joined);
+  if (!joined)
+    startPortal();
   if (!recovery)
     sourcesBegin();
   if (*config.ota) {
@@ -1251,8 +1291,9 @@ void clockLoop() {
   if (loadingUi && due(millis(), uiActivity, 3500))
     loadingUi = false;
   if (!restartPending && !recovery)
-    sourcesTick(net == Online, !testingTrend && !loadingUi &&
-                                   (!signalCheck.busy() || due(millis(), signalCheck.started, 15000)));
+    sourcesTick(wifi.state == Connection::Online,
+                pollWindow && !stripRefresh.repeat && !dailySignal && !testingTrend && !loadingUi &&
+                    (!signalCheck.busy() || due(millis(), signalCheck.started, 15000)));
   if (pendingBoot && millis() > 90000)
     readyBoot();
   static uint32_t sampled;

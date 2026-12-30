@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export ARDUINO_DIRECTORIES_USER="${ARDUINO_DIRECTORIES_USER:-$PWD/build/arduino}"
 python3 scripts/ui.py
+python3 scripts/trust.py
 mkdir -p build
 # No %f in printf/scanf. ArduinoJson, strtof and Arduino String use their own
 # conversions. Don't force both optional newlib formatters into the OTA image.

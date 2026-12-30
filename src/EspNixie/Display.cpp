@@ -15,7 +15,7 @@ struct Program {
 // Main writes the inactive bank. The ISR adopts it at the next full scan.
 static Program banks[2];
 static volatile uint8_t published;
-static volatile uint32_t worst, late;
+static volatile uint32_t worst, late, timeouts;
 static uint32_t previous;
 static volatile uint8_t active;
 static uint8_t slot;
@@ -41,10 +41,21 @@ static void IRAM_ATTR scan() {
     }
   }
   // Exclusive HSPI. FIFO sends the low byte first, MSB first within each byte.
+  if (SPI1CMD & SPIBUSY) {
+    ++timeouts;
+    return;
+  }
   GPOC = latch;
   SPI1W0 = banks[active].frame[pos].slot[slot];
   SPI1CMD |= SPIBUSY;
+  // 16 bits at 20 MHz take 0.8 us. Never wait indefinitely inside an
+  // interrupt or latch a partial word. Retry this slot on the next tick.
+  const uint32_t start = ESP.getCycleCount();
   while (SPI1CMD & SPIBUSY) {
+    if (ESP.getCycleCount() - start >= 20 * cyclesUs) {
+      ++timeouts;
+      return;
+    }
   }
   GPOS = latch;
   if (++slot == 3)
@@ -106,5 +117,6 @@ void clock(uint32_t seconds, uint32_t remaining, bool blink) {
 }
 uint32_t peakUs() { return worst / cyclesUs; }
 uint32_t lateCount() { return late; }
+uint32_t timeoutCount() { return timeouts; }
 void resetPeak() { worst = 0; }
 } // namespace tubes

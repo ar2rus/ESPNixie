@@ -23,6 +23,7 @@ places=[dict(id=101+i,name=name,km=km,lat=lat,lon=lon,values=[dict(v=v,age=a) if
      ('Вокзал',6.9,53.177,50.054,59,[-6.3,85.2,None]),
      ('Барометр',7.4,53.242,50.066,50,[None,None,770.5])])]
 status=dict(ip='192.0.2.130',network='online',rssi=-54,heap=28760,block=20160,uptime=358003,
+            wifiDrops=1,wifiGap=12,wifiReason=200,spiTimeouts=0,gradientHold=3010,pollScreen=0,
             epoch=1798267015,utc=240,sync=1798266100,chip=123456,cpu=160,sketch=553000,flashId=0x1440EF,flash=1048576,otaSpace=475136,peak=2584,
             late=0,active=0,screen=0,probe=True,probeState=2,probeErrors=0,parasite=False,broker=True,reason=0,invalid=0,subErrors=0,http=200,
             api=0,duration=484,headerMs=472,bodyMs=12,bytes=3983,pollPeak=2530,pollLate=0,pollAge=49,goodAge=49,stations=len(places),
@@ -35,7 +36,7 @@ let began=Date.now(), initialEpoch=demo.status.epoch;
 demo.status.timeSource='ntp';
 if(location.hash==='#ap'){
  Object.assign(demo.settings,{ssid:'',hasPass:false,hasAdmin:false});
- Object.assign(demo.status,{network:'ap',ip:'192.168.4.1',sync:0,timeSource:'waiting'});
+ Object.assign(demo.status,{network:'ap',ip:'192.168.4.1',sync:0,timeSource:'waiting',wifiDrops:0,wifiGap:0,wifiReason:0,gradientHold:0});
  initialEpoch=0;
 }
 function demoOffset(zone,utc,epoch){

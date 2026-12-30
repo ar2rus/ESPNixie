@@ -2212,11 +2212,11 @@
           '</div><p class="hint">Для европейских и американских городов переход на летнее время автоматический. Резервные серверы — time.google.com и time.cloudflare.com.</p></section>' +
           `<section>
           <div class="top"><h2>Время без интернета</h2><output id="timeNow"></output></div>
-          <p class="hint">Эти кнопки применяют время и выбранный выше часовой пояс. Настраивать Wi-Fi для этого не нужно. Когда NTP ответит, время уточнится автоматически.</p>
+          <p class="hint">Время и часовой пояс можно задать без Wi-Fi. При подключении часы сверятся с NTP.</p>
           <div class="row timeRow"><button type="button" id="fromPhone">Взять время с устройства</button>
           <input type="datetime-local" form="manualClock" required id="wall" aria-label="Дата и время в выбранном часовом поясе" min="2021-01-01T00:00" max="2099-12-31T23:59:59" step="1" value="${state.epoch ? wallText() : ''}">
           <button type="button" id="setWall">Установить вручную</button></div>
-          <p class="hint">Для ручного ввода укажите местные дату и время. После перезапуска без NTP их потребуется задать снова.</p></section>` +
+          <p class="hint">Укажите местные дату и время. После перезапуска без NTP задайте их снова.</p></section>` +
           '<section><div class="top"><h2>Wi-Fi</h2>' +
           field('dhcp', 'DHCP', cfg.dhcp, 'checkbox') +
           '</div><div class="fields">' +
@@ -2228,20 +2228,20 @@
               return field(k, s, cfg[k], 'text', 'required maxlength="15"');
             })
             .join('') +
-          '</div><p class="hint">Без настроенной сети сразу, при потере связи через 60 секунд появится точка ESPNixie-' +
+          '</div><p class="hint">При первом запуске подключитесь к ESPNixie-' +
           Number(state.chip || 0)
             .toString(16)
             .padStart(6, '0')
             .toUpperCase() +
-          '. Пароль — NX и шесть цифр на лампах. Адрес настройки — 192.168.4.1.</p></section>' +
+          '. Если при включении сеть недоступна, точка появится через минуту. Пароль — NX и шесть цифр на лампах. Адрес — 192.168.4.1. После обрыва часы подключатся сами.</p></section>' +
           '<section><div class="top"><h2>Доступ</h2>' +
           field('adminEnabled', 'Запрашивать пароль', cfg.adminEnabled, 'checkbox') +
           '</div><div class="fields">' +
           secret('admin', 'Пароль пользователя admin', cfg.hasAdmin, 8, 48) +
           secret('ota', 'Пароль ArduinoOTA', cfg.hasOta, 8, 48) +
-          '</div><p class="hint">При выключенной защите любой в локальной сети может управлять часами и менять настройки. Логин — admin, пароль от 8 символов. У обновлений OTA отдельный пароль.</p></section>' +
+          '</div><p class="hint">Без пароля управлять часами может любой в локальной сети. Логин — admin, пароль от 8 символов. У OTA отдельный пароль.</p></section>' +
           `<section><div class="top"><h2>Сигнал Wi-Fi</h2><small id="liveWifi"></small></div>
-          <p class="hint">Сравните другую сеть 2,4 ГГц с текущей прямо с часов. Чем ближе значение к нулю, тем сильнее сигнал. Подключение и пароль останутся прежними.</p>
+          <p class="hint">Часы сравнят сети 2,4 ГГц без смены подключения. Чем ближе к нулю, тем сильнее сигнал.</p>
           <div class="row timeRow"><input type="text" form="signalForm" id="compareSsid" aria-label="Сеть для сравнения" placeholder="Название второй сети" autocomplete="off" maxlength="32"><button id="measureWifi" form="signalForm" type="submit">Сравнить</button></div>
           <div id="signalResult" aria-live="polite"></div></section>` +
           `<section><h2>Перенос настроек</h2><p class="hint">Файл .local.json может содержать пароли. Используйте свой файл в доверенной сети. При восстановлении текущие настройки заменятся.</p>
@@ -2416,6 +2416,8 @@
           ['Пик при загрузке', s.pollPeak + ' мкс'],
           ['Задержки при загрузке', s.pollLate],
           ['Задержки всего', s.late],
+          ['Тайм-ауты SPI', s.spiTimeouts ?? 0],
+          ['Самый долгий градиент', s.gradientHold ? s.gradientHold + ' мс' : '—'],
         ];
         const diag = (name, rows) => '<section><h2>' + esc(name) + '</h2>' + pairs(rows) + '</section>';
         if (page === 4) {
@@ -2556,7 +2558,7 @@
               ['Размер прошивки', s.sketch + ' Б'],
               ['Место для OTA', s.otaSpace + ' Б'],
               ['Время работы', age(s.uptime)],
-              ['Причина запуска', s.resetReason || '—'],
+              ['Причина запуска', (s.resetReason || '—') + (s.resetDuring ? ' · ' + s.resetDuring : '')],
             ]) +
             diag('Датчики и сеть', [
               ['MQTT', mq],
@@ -2567,6 +2569,8 @@
               ['Ошибки 1-Wire', s.probeErrors ?? 0],
               ['Wi-Fi', s.rssi + ' дБм'],
               ['Канал Wi-Fi', s.channel || '—'],
+              ['Обрывы Wi-Fi', s.wifiDrops ?? 0],
+              ['Последний обрыв', s.wifiDrops ? s.wifiGap + ' с' + (s.wifiReason ? ' · код ' + s.wifiReason : '') : '—'],
               ['Передача страницы', s.uiMs == null ? '—' : s.uiMs + ' мс'],
               ['Загрузки / из кеша', (s.uiTransfers ?? 0) + ' / ' + (s.uiCached ?? 0)],
               ['Прервано передач', s.shortTransfers ?? 0],

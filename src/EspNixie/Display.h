@@ -90,5 +90,6 @@ void show(Frame frame, int8_t screen = -1, uint8_t negative = 0);
 void clock(uint32_t daySeconds, uint32_t microsRemaining, bool blink);
 uint32_t peakUs();
 uint32_t lateCount();
+uint32_t timeoutCount();
 void resetPeak();
 } // namespace tubes

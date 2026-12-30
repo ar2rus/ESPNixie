@@ -48,6 +48,11 @@ const assert = require('node:assert/strict');
           const box = await page.locator('#radar').boundingBox();
           assert.ok(box.width > 260 && box.height > 260);
         }
+        if (i === 5) {
+          await page.getByText('12 с · код 200', { exact: true }).waitFor();
+          await page.getByText('3010 мс', { exact: true }).waitFor();
+          assert.equal(await page.getByText('Тайм-ауты SPI', { exact: true }).count(), 1);
+        }
         assert.ok(
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           'overflow ' + width + ' ' + i,

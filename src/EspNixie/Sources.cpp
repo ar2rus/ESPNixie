@@ -6,7 +6,8 @@
 #include "Wire16.h"
 #include <AsyncMqttClient.h>
 #include "Sources.h"
-#include "Trust.h"
+#include "Clock.h"
+#include "Trust.generated.h"
 #include "Control.h"
 
 Reading readings[channels];
@@ -210,7 +211,7 @@ struct NetworkReader {
 };
 static void pollWeather() {
   clearResponse();
-  BearSSL::X509List ca(NARODMON_CA);
+  BearSSL::X509List ca(NARODMON_CA, sizeof NARODMON_CA);
   BearSSL::WiFiClientSecure client;
   static BearSSL::Session session;
   client.setSession(&session);
@@ -292,7 +293,7 @@ static void pollUgms(int i) {
   site.polled = true;
   site.started = millis();
   site.bytes = site.http = site.error = 0;
-  BearSSL::X509List ca(UGMS_CA);
+  BearSSL::X509List ca(UGMS_CA, sizeof UGMS_CA);
   BearSSL::WiFiClientSecure client;
   static BearSSL::Session session;
   client.setSession(&session);
@@ -458,7 +459,9 @@ void sourcesTick(bool online, bool allowPoll) {
     auto &site = stationsUgms.sites[station];
     uint32_t late = tubes::lateCount();
     tubes::resetPeak();
+    markRequest(Request::Ugms);
     pollUgms(station);
+    markRequest(Request::Idle);
     site.duration = millis() - site.started;
     site.peak = tubes::peakUs();
     site.late = tubes::lateCount() - late;
@@ -471,7 +474,9 @@ void sourcesTick(bool online, bool allowPoll) {
     uint32_t late = tubes::lateCount();
     tubes::resetPeak();
     pressureLookup = pressure.shouldSearch(weather, config, now, pressureLookup);
+    markRequest(Request::Narodmon);
     pollWeather();
+    markRequest(Request::Idle);
     rateLimited = httpCode == 429 || apiCode == 429;
     pollDuration = millis() - lastPoll;
     pollGap = tubes::peakUs();
