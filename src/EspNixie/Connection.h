@@ -17,6 +17,9 @@ struct Connection {
     since = attempt = now;
   }
   bool showCode(bool clockSet) const { return state == Portal && !clockSet; }
+  // Give local HTTP, MQTT and OTA the first few seconds of a recovered
+  // connection before a queued TLS request can block the main loop.
+  bool weatherReady(uint32_t now) const { return !drops || now - since >= 15000; }
   Action tick(uint32_t now, bool connected, bool settingUp) {
     if (!configured || (state == Portal && settingUp))
       return None;
@@ -25,6 +28,7 @@ struct Connection {
         return None;
       if (drops)
         lastGap = now - since;
+      since = now;
       state = Online;
       return Arrived;
     }

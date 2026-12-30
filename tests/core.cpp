@@ -451,6 +451,7 @@ void testConnection() {
   assert(wifi.tick(boot + 90002, false, false) == C::Retry && wifi.restarts == 0);
   assert(wifi.tick(boot + 91000, true, true) == C::None && wifi.state == C::Portal);
   assert(wifi.tick(boot + 91001, true, false) == C::Arrived && !wifi.showCode(false));
+  assert(wifi.weatherReady(boot + 91001));
   assert(!wifi.drops && !wifi.lastGap);
 
   // Reproduce an hour-long outage after a successful connection. No code,
@@ -464,10 +465,12 @@ void testConnection() {
   }
   assert(wifi.tick(loss + 3600001, true, false) == C::Arrived && wifi.drops == 1);
   assert(wifi.lastGap == 3600001 && wifi.restarts == 40);
+  assert(!wifi.weatherReady(loss + 3615000) && wifi.weatherReady(loss + 3615001));
   assert(wifi.tick(loss + 3600010, true, false) == C::None);
   assert(wifi.tick(loss + 3600020, false, false) == C::Lost);
   assert(wifi.tick(loss + 3600520, true, false) == C::Arrived && wifi.drops == 2);
   assert(wifi.lastGap == 500);
+  assert(!wifi.weatherReady(loss + 3600520));
   C edge;
   edge.begin(0, true);
   assert(edge.tick(60000, true, false) == C::Arrived && edge.state == C::Online);

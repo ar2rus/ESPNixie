@@ -1305,6 +1305,7 @@ void clockLoop() {
   if (!restartPending && !recovery)
     sourcesTick(wifi.state == Connection::Online,
                 pollWindow && !stripRefresh.repeat && !dailySignal && !testingTrend && !loadingUi &&
+                    wifi.weatherReady(millis()) &&
                     (!signalCheck.busy() || due(millis(), signalCheck.started, 15000)));
   if (pendingBoot && millis() > 90000)
     readyBoot();

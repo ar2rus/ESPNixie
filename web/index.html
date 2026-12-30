@@ -2567,7 +2567,7 @@
               ['DS18B20 · GPIO16', probeState(s)],
               ['Питание датчика', s.parasite == null ? '—' : s.parasite ? 'Паразитное' : 'Внешнее'],
               ['Ошибки 1-Wire', s.probeErrors ?? 0],
-              ['Wi-Fi', s.rssi + ' дБм'],
+              ['Wi-Fi', s.network === 'online' ? s.rssi + ' дБм' : '—'],
               ['Канал Wi-Fi', s.channel || '—'],
               ['Обрывы Wi-Fi', s.wifiDrops ?? 0],
               ['Перезапуски Wi-Fi', s.wifiRestarts ?? 0],
