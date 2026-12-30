@@ -2570,6 +2570,7 @@
               ['Wi-Fi', s.rssi + ' дБм'],
               ['Канал Wi-Fi', s.channel || '—'],
               ['Обрывы Wi-Fi', s.wifiDrops ?? 0],
+              ['Перезапуски Wi-Fi', s.wifiRestarts ?? 0],
               ['Последний обрыв', s.wifiDrops ? s.wifiGap + ' с' + (s.wifiReason ? ' · код ' + s.wifiReason : '') : '—'],
               ['Передача страницы', s.uiMs == null ? '—' : s.uiMs + ' мс'],
               ['Загрузки / из кеша', (s.uiTransfers ?? 0) + ' / ' + (s.uiCached ?? 0)],

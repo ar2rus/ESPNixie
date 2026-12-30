@@ -232,12 +232,14 @@ void networkTick() {
   switch (wifi.tick(millis(), WiFi.status() == WL_CONNECTED, portal && WiFi.softAPgetStationNum())) {
     case Connection::OpenPortal:
       startPortal();
+      web.begin();
       break;
     case Connection::Arrived:
       if (portal) {
         dnsServer.stop();
         WiFi.enableAP(false);
       }
+      web.begin();
       configTime(zoneRule(), config.ntp, "time.google.com", "time.cloudflare.com");
       if (*config.ota) {
         ArduinoOTA.begin();
@@ -245,13 +247,20 @@ void networkTick() {
       }
       break;
     case Connection::Lost:
+      web.stop();
       if (otaRunning) {
         ArduinoOTA.end();
         otaRunning = false;
       }
       break;
     case Connection::Retry:
-      WiFi.reconnect();
+      // reconnect() in core 3.1.2 skips connect if disconnect failed.
+      if (!WiFi.reconnect())
+        WiFi.begin();
+      break;
+    case Connection::RestartStation:
+      WiFi.disconnect(true, false);
+      join();
       break;
     case Connection::None:
       break;
@@ -472,6 +481,7 @@ void status() {
   d["wifiDrops"] = wifi.drops;
   d["wifiGap"] = wifi.lastGap / 1000;
   d["wifiReason"] = lastDisconnect;
+  d["wifiRestarts"] = wifi.restarts;
   d["rssi"] = WiFi.RSSI();
   d["channel"] = WiFi.channel();
   d["uiTransfers"] = uiTransfers;
@@ -1272,7 +1282,8 @@ void clockSetup() {
   }
   web.collectHeaders("X-Nixie", "Sec-Fetch-Site", "If-None-Match");
   web.onNotFound(handleWeb);
-  web.begin();
+  if (wifi.state == Connection::Portal)
+    web.begin();
 }
 void clockLoop() {
   if (dirty && !restartPending && due(millis(), dirtyAt, saveFailed ? 30000 : 2000))
@@ -1284,7 +1295,8 @@ void clockLoop() {
   networkTick();
   if (!recovery)
     render();
-  web.handleClient();
+  if (wifi.state != Connection::Joining)
+    web.handleClient();
   signalTick();
   if (otaRunning && !restartPending)
     ArduinoOTA.handle();

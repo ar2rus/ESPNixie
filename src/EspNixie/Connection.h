@@ -6,8 +6,9 @@
 // and STA interface alive even when the setup AP is running.
 struct Connection {
   enum State { Joining, Online, Portal } state = Joining;
-  enum Action { None, OpenPortal, Retry, Arrived, Lost };
-  uint32_t since = 0, attempt = 0, drops = 0, lastGap = 0;
+  enum Action { None, OpenPortal, Retry, RestartStation, Arrived, Lost };
+  uint32_t since = 0, attempt = 0, drops = 0, lastGap = 0, restarts = 0;
+  uint8_t retries = 0;
   bool configured = false;
 
   void begin(uint32_t now, bool ready) {
@@ -30,6 +31,7 @@ struct Connection {
     if (state == Online) {
       ++drops;
       state = Joining;
+      retries = 0;
       since = attempt = now;
       return Lost;
     }
@@ -39,6 +41,13 @@ struct Connection {
     }
     if (now - attempt >= 30000) {
       attempt = now;
+      // Rebuild a stalled station without rebooting the clock. Never
+      // switch the radio off while the provisioning portal is active.
+      if (state == Joining && drops && ++retries == 3) {
+        retries = 0;
+        ++restarts;
+        return RestartStation;
+      }
       return Retry;
     }
     return None;

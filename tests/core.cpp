@@ -448,6 +448,7 @@ void testConnection() {
   assert(wifi.tick(boot + 60000, false, false) == C::OpenPortal && wifi.showCode(false));
   assert(wifi.tick(boot + 60001, false, false) == C::Retry && wifi.state == C::Portal);
   assert(wifi.tick(boot + 90001, false, true) == C::None);
+  assert(wifi.tick(boot + 90002, false, false) == C::Retry && wifi.restarts == 0);
   assert(wifi.tick(boot + 91000, true, true) == C::None && wifi.state == C::Portal);
   assert(wifi.tick(boot + 91001, true, false) == C::Arrived && !wifi.showCode(false));
   assert(!wifi.drops && !wifi.lastGap);
@@ -457,11 +458,12 @@ void testConnection() {
   uint32_t loss = UINT32_MAX - 1234;
   assert(wifi.tick(loss, false, false) == C::Lost);
   for (uint32_t t = 1000; t <= 3600000; t += 1000) {
-    assert(wifi.tick(loss + t, false, false) == (t % 30000 == 0 ? C::Retry : C::None));
+    auto action = t % 90000 == 0 ? C::RestartStation : t % 30000 == 0 ? C::Retry : C::None;
+    assert(wifi.tick(loss + t, false, false) == action);
     assert(wifi.state == C::Joining && !wifi.showCode(false) && !wifi.showCode(true));
   }
   assert(wifi.tick(loss + 3600001, true, false) == C::Arrived && wifi.drops == 1);
-  assert(wifi.lastGap == 3600001);
+  assert(wifi.lastGap == 3600001 && wifi.restarts == 40);
   assert(wifi.tick(loss + 3600010, true, false) == C::None);
   assert(wifi.tick(loss + 3600020, false, false) == C::Lost);
   assert(wifi.tick(loss + 3600520, true, false) == C::Arrived && wifi.drops == 2);
@@ -469,6 +471,17 @@ void testConnection() {
   C edge;
   edge.begin(0, true);
   assert(edge.tick(60000, true, false) == C::Arrived && edge.state == C::Online);
+  assert(edge.tick(60100, false, false) == C::Lost);
+  assert(edge.tick(90100, false, false) == C::Retry);
+  assert(edge.tick(120100, false, false) == C::Retry);
+  assert(edge.tick(150100, true, false) == C::Arrived && edge.restarts == 0);
+  assert(edge.tick(150200, false, false) == C::Lost);
+  assert(edge.tick(180200, false, false) == C::Retry);
+  C offline;
+  offline.begin(0, true);
+  assert(offline.tick(60000, false, false) == C::OpenPortal);
+  for (uint32_t t = 90000; t <= 900000; t += 30000)
+    assert(offline.tick(t, false, false) == C::Retry && offline.restarts == 0);
 }
 void testDisplayTiming() {
   StripRefresh strip;
